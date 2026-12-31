@@ -1,0 +1,5 @@
+<!-- Playlists and settings move to a new phone; the login does not. -->
+<data-extraction-rules>
+    <cloud-backup><include domain="sharedpref" path="site.xml" /></cloud-backup>
+    <device-transfer><include domain="sharedpref" path="site.xml" /></device-transfer>
+</data-extraction-rules>

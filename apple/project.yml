@@ -1,0 +1,52 @@
+# XcodeGen turns this into the Xcode project on GitHub's Mac (.github/workflows/apple.yml)
+name: TrackerPlayer
+options: { bundleIdPrefix: app.trackerplayer, deploymentTarget: { iOS: "18.0", macOS: "15.0" } }
+packages: { Core: { path: Core } }
+settings:
+  base: { SWIFT_VERSION: "5.0", MARKETING_VERSION: 2.1.0, CURRENT_PROJECT_VERSION: 3, CODE_SIGNING_ALLOWED: NO, ENABLE_USER_SCRIPT_SANDBOXING: NO }
+targets:
+  Phone:
+    type: application
+    platform: iOS
+    sources: [App, Phone]
+    dependencies: [{ package: Core }]
+    info:
+      path: build/Phone.plist
+      properties:
+        CFBundleDisplayName: Tracker Player
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: { UIColorName: Launch }
+        UIBackgroundModes: [audio]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIDesignRequiresCompatibility: true
+        ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryAddUsageDescription: Saves pictures and videos of your Wrapped to your photos.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings: { base: { PRODUCT_NAME: TrackerPlayer, PRODUCT_BUNDLE_IDENTIFIER: app.trackerplayer.phone, TARGETED_DEVICE_FAMILY: "1,2", ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon } }
+  Mac:
+    type: application
+    platform: macOS
+    sources: [App, Mac]
+    dependencies: [{ package: Core }]
+    info:
+      path: build/Mac.plist
+      properties:
+        CFBundleDisplayName: Tracker Player
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.music
+    # the same name, id and program name as the app it replaces, so its updater can put it in place
+    settings: { base: { PRODUCT_NAME: Tracker Player, PRODUCT_MODULE_NAME: TrackerPlayer, EXECUTABLE_NAME: tracker-player, PRODUCT_BUNDLE_IDENTIFIER: com.fewmet.trackerplayer, ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon } }
+  PhoneTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PhoneTests]
+    dependencies: [{ target: Phone }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES } }
+schemes:
+  Phone: { build: { targets: { Phone: all } }, test: { config: Release, targets: [PhoneTests] } }
+  Mac: { build: { targets: { Mac: all } } }

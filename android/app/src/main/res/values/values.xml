@@ -1,0 +1,10 @@
+<resources>
+    <color name="brand">#4CE364</color>
+    <color name="ground">#050906</color>
+    <style name="App"  parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="31">@color/ground</item>
+    </style>
+</resources>

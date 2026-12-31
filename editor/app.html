@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; media-src blob:">
+<title>Edit song</title>
+<style>html, body { margin: 0; height: 100%; background: #101113; overflow: hidden; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }</style>
+<body>
+<script>/* editor.js */</script>
+<script>
+// Between the site's song editor and the app: the app gives the song, and keeps the parts and the finished sound.
+const send = (does, more) => {
+  const text = JSON.stringify({ does, ...more });
+  if (window.webkit?.messageHandlers?.TrackerApp) webkit.messageHandlers.TrackerApp.postMessage(text); else TrackerApp.send(text);
+};
+const get = async name => { const res = await fetch(name); if (!res.ok) throw new Error(`no ${name}`); return res.arrayBuffer(); };
+const base64 = blob => new Promise((done, fail) => { const read = new FileReader(); read.onload = () => done(read.result.slice(read.result.indexOf(",") + 1)); read.onerror = () => fail(read.error); read.readAsDataURL(blob); });
+let editor = null, saved = () => {};
+function openEditor({ title, look, parts }) {
+  editor = trackerEditor.open({
+    title, look, parts, file: () => get("song"), other: () => get("song.wav"),
+    keepLook: look => send("look", { data: look }),
+    async save(parts, wav, length) {
+      send("begin");
+      // in pieces that can be divided by three, so that they join without gaps
+      for (let at = 0; wav && at < wav.size; at += 786432) send("piece", { data: await base64(wav.slice(at, at + 786432)) });
+      const done = new Promise(tell => { saved = tell; });
+      send("save", { data: JSON.stringify({ parts, length }) });
+      if (!await done) throw new Error("the app couldn't keep it");
+    },
+    closed: () => send("close")
+  });
+  return true;
+}
+</script>

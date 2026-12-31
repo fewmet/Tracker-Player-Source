@@ -1,0 +1,252 @@
+/* the Customize page, the pencils over the player, and the button editor */
+
+#czBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  pointer-events: none;
+}
+
+.czIcon { display: block; flex: none; width: 24px; height: 24px; }
+
+.czThemes, .czGrid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.czGrid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+
+.czTheme {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+}
+
+.czTheme[aria-pressed="true"] { border-color: var(--dot); box-shadow: inset 0 0 0 1px var(--dot); }
+.czThemeIcons { display: flex; gap: 10px; color: var(--dot); }
+.czThemeName { font-size: 14px; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+
+.czCell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 6px;
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+.czTitlePreview { padding: 14px 0; font-weight: 600; overflow-wrap: anywhere; }
+
+.czCell:hover { background: var(--surface-2); }
+
+.czColor {
+  flex: none;
+  width: 52px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+
+.czColor::-webkit-color-swatch-wrapper { padding: 0; }
+.czColor::-webkit-color-swatch { border: 0; border-radius: 7px; }
+.czRange { flex: 1; min-width: 0; max-width: 220px; height: 32px; accent-color: var(--green); }
+
+.czButtons { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+
+.czButtons button {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* ---------- pencils over the page ---------- */
+
+/* these two keep their own colors, so a bad theme can always be undone */
+#czLive, #czEditor {
+  --green: #ffffff;
+  --surface-2: #34393c;
+  --hair: #3a4043;
+  color: #f3f5f5;
+  border: 0;
+  padding: 0;
+}
+
+#czLive {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  background: rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+#czLive::backdrop { background: none; }
+
+.czBar {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: calc(100% - 20px);
+  max-width: 420px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 12px;
+  background: #1c2022;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  font-size: 15px;
+}
+
+#czLive.top .czBar { bottom: auto; top: calc(10px + env(safe-area-inset-top)); }
+.czBar button, .czFoot .main { min-height: 44px; padding: 0 20px; border-radius: 9px; background: #f3f5f5; color: #14171a; font-weight: 700; }
+
+.czSpot { position: absolute; border-radius: 10px; }
+.czSpot::before { content: ""; position: absolute; inset: 0; border: 1px dashed rgba(255, 255, 255, 0.5); border-radius: inherit; }
+.czSpot.above::before { top: 18px; }
+.czSpot:hover::before, .czSpot:focus-visible::before { border: 2px solid #ffffff; }
+
+.czSpot svg {
+  position: absolute;
+  top: -5px;
+  left: calc(var(--at) + 5px);
+  width: 20px;
+  height: 20px;
+  padding: 4px;
+  border-radius: 6px;
+  background: #f3f5f5;
+  color: #14171a;
+}
+
+.czSpot.above svg { top: 0; left: calc(var(--at) - 10px); }
+
+/* ---------- the editor ---------- */
+
+#czEditor {
+  width: min(440px, 100vw);
+  max-width: none;
+  max-height: 100dvh;
+  padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+  background: #1c2022;
+  border-radius: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+#czEditor::backdrop { background: rgba(0, 0, 0, 0.6); }
+#czEditor button { color: inherit; }
+.czHead { display: flex; align-items: center; justify-content: space-between; }
+.czHead h2 { margin: 0; font-size: 20px; }
+.czHead button { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; }
+.czHead svg { width: 20px; height: 20px; }
+
+.czSeg { display: flex; gap: 3px; padding: 3px; margin: 10px 0; border-radius: 10px; background: #121517; }
+.czSeg[hidden] { display: none; }
+.czSeg button { flex: 1; min-height: 40px; padding: 0 8px; border-radius: 8px; font-size: 14px; font-weight: 600; color: #b9c0c2; }
+#czEditor .czSeg button[aria-pressed="true"] { background: #3a4043; color: #ffffff; }
+
+#czStage {
+  position: relative;
+  width: min(240px, 60vw, 34dvh);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px #3a4043;
+  overflow: hidden;
+}
+
+#czBase, #czInk { position: absolute; inset: 0; width: 100%; height: 100%; }
+#czBase { background: center / contain no-repeat; }
+#czEditor.drawing #czInk { cursor: crosshair; touch-action: none; }
+
+.czPicks { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 6px; }
+.czPick { display: grid; place-items: center; height: 48px; border-radius: 10px; background: #272c2f; }
+.czPick:hover { background: #34393c; }
+.czPick[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #ffffff; }
+
+.czTools { display: flex; align-items: center; gap: 6px; }
+.czTools .czSeg { flex: 1; margin: 0; }
+.czTools > button { min-height: 44px; padding: 0 12px; border-radius: 10px; background: #34393c; font-size: 14px; font-weight: 600; }
+.czInks { display: flex; align-items: center; justify-content: space-between; margin: 8px 0 0; }
+.czInks button { width: 34px; height: 44px; }
+.czInks button::before { content: ""; display: block; width: 26px; height: 26px; margin: auto; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 1px #6a7274; }
+.czInks button[aria-pressed="true"]::before { box-shadow: 0 0 0 2px #1c2022, 0 0 0 4px #ffffff; }
+
+.czLine { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 46px; font-size: 15px; }
+.czLine input[type="checkbox"] { width: 22px; height: 22px; accent-color: #f3f5f5; }
+.czHint { margin: 4px 0; font-size: 14px; color: #b9c0c2; }
+#czError { margin: 6px 0 0; font-size: 14px; color: #ffa79f; }
+#czError:empty { display: none; }
+
+.czFoot { display: flex; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.czFoot button { min-height: 44px; padding: 0 14px; border-radius: 9px; font-weight: 600; }
+#czEditor .czFoot .main { flex: 1; max-width: 200px; color: #14171a; }
+#czLive .czBar button { color: #14171a; }
+#czLive :focus-visible, #czEditor :focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+
+/* the bell play button. The mask also trims the focus ring, so focus changes its color instead */
+.czBell :is(.tBtn.playBtn, .miniPlay) {
+  scale: 1.22;
+  transform-origin: 50% 5%;
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-mask: var(--bell) center/contain no-repeat;
+  mask: var(--bell) center/contain no-repeat;
+  --bell: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 .6c.9 0 1.6.7 1.6 1.600v.4c3.7.8 5.9 3.7 5.9 7.7 0 4.3 1.3 6.3 3.6 8.100v1.700H.9v-1.700c2.3-1.8 3.6-3.8 3.6-8.1 0-4 2.2-6.9 5.9-7.700v-.4C10.4 1.3 11.1.6 12 .6zM8.7 21h6.600c-.3 1.5-1.6 2.4-3.3 2.400S9 22.5 8.7 21z'/%3E%3C/svg%3E");
+}
+/* metal cut from the ADL logo */
+.czPack { --metal: url("data:image/jpeg;base64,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"); }
+.czChrome.czBell :is(.tBtn.playBtn, .miniPlay) { background: var(--metal) center/cover; }
+
+/* logo ring around the play icon: it turns while a song plays and holds its place on pause */
+.czRing :is(.tBtn.playBtn, .miniPlay) { position: relative; scale: 1.3; background: none; box-shadow: none; }
+.czRing :is(.tBtn.playBtn, .miniPlay)::before,
+.czRing :is(.tBtn.playBtn, .miniPlay)::after { content: ""; position: absolute; inset: 0; background: var(--metal, none) center/cover var(--text); }
+.czRing :is(.tBtn.playBtn, .miniPlay)::before {
+  -webkit-mask: var(--ring) center/contain no-repeat;
+  mask: var(--ring) center/contain no-repeat;
+  animation: czTurn 14s linear infinite;
+  animation-play-state: paused;
+}
+.czRing :is(.tBtn.playBtn, .miniPlay):has(.isPause)::before { animation-play-state: running; }
+.czRing :is(.tBtn.playBtn, .miniPlay)::after { inset: 27.5%; border-radius: 50%; }
+.czRing :is(.tBtn.playBtn, .miniPlay) :is(#playIcon, #miniPlayIcon) { position: relative; z-index: 1; scale: .58; }
+.czRing :is(.tBtn.playBtn, .miniPlay):focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 50%; }
+@keyframes czTurn { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: reduce) { .czRing :is(.tBtn.playBtn, .miniPlay)::before { animation: none; } }
+
+.czKit button { display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 8px; min-height: 104px; padding: 12px 6px 10px; border-radius: 10px; border: 2px solid transparent; background: rgba(255, 255, 255, .06); color: var(--text); font-size: 14px; }
+.czKit button[aria-pressed="true"] { border-color: var(--green); }
+.czKit svg { width: 52px; height: 52px; }
+.czKit i { display: flex; gap: 12px; align-items: center; height: 52px; }
+.czKit i svg { width: 30px; height: 30px; }
+.czKit .czCut { fill: var(--sheet); }
+.czBell :is(.tBtn.playBtn, .miniPlay):focus-visible { background: var(--green); scale: 1.38; }
+.czBell :is(.tBtn.playBtn, .miniPlay) :is(#playIcon, #miniPlayIcon) { scale: .8; }
+.czBell :is(.tBtn.playBtn, .miniPlay):has(.isPause) { animation: czRing .9s ease-out; }
+@keyframes czRing { 15% { rotate: 14deg; } 35% { rotate: -11deg; } 55% { rotate: 7deg; } 75% { rotate: -4deg; } }
+@media (prefers-reduced-motion: reduce) { .czBell :is(.tBtn.playBtn, .miniPlay) { animation: none !important; } }
+
+/* the mini player has less room, so its button stays its own size */
+:is(.czRing, .czBell) .miniPlay.miniPlay, .czBell .miniPlay.miniPlay:focus-visible { scale: 1; }
+:is(.czRing, .czBell) #miniPlayIcon { color: var(--bg); }
+:is(.czRing, .czBell) .miniPlay { margin-left: 8px; }
+
+.czPack .eraActionBtn.primary { background: var(--metal) center/cover; }
+.czPack .eraActionBtn svg { width: 26px; height: 26px; }
