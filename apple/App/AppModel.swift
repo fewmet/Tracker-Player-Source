@@ -90,6 +90,8 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
     private(set) var current: Song?
     private(set) var upNext: [PlayQueue.Item] = []
     private(set) var shuffle = true
+    /** The same song over and over. Next still moves on, and then that song loops. */
+    private(set) var looping = false
     private(set) var source = ""
     /** The line over the player. */
     var playingFrom: String { place ?? "Playing from \(sectionName)" }
@@ -403,9 +405,9 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
     func askAboutDonations() async {
         let reply = await site.send("/donate-config")
         guard reply.ok, reply.json.text("url").hasPrefix("https://") else { return }
-        let cost = (reply.json["monthlyCost"] as? NSNumber)?.doubleValue ?? 0
+        let cost = (reply.json["monthlyCost"] as? NSNumber)?.doubleValue ?? 0, raised = (reply.json["raised"] as? NSNumber)?.doubleValue ?? 0
         donateText = cost > 0
-            ? "This site is free with no ads. Keeping it online costs about $\(cost.formatted()) a month, which I pay myself. If you get use out of it and want to chip in, it all goes to hosting."
+            ? "This site is free with no ads. Keeping it online costs about $\(cost.formatted()) a month, which I pay myself. If you get use out of it and want to chip in, it all goes to hosting.\n\nThis month: $\(raised.formatted()) of $\(cost.formatted())"
             : "This site is free with no ads, and hosting is free right now. If you get use out of it and want to chip in, it helps cover costs if that ever changes."
         donate = reply.json.text("url")
     }
@@ -421,16 +423,30 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
 
     private func start(_ song: Song) {
         tellListened(done: seconds > 0 && lastAt > seconds - 3)
-        play = nil; told = 0
         current = song
         seconds = Double(trackSeconds(song.length))
-        listened = 0; counted = false; lastAt = 0
-        lastFm.started(song)
+        askLength(song)
+        freshPlay(song)
         if movedOn { movedOn = false } else { sound.play(song) }
         if let owner = artists.first(where: { $0.key == song.artist }), covers[owner.key] == nil { loadCovers(owner) }
         lyrics.songChanged(song)
         queueChanged()
         showOnLockScreen(song)
+    }
+    /** The song's exact length, from the site: Apple's player only guesses it for Ogg files, often half a minute off. 0 when it is not known. */
+    @ObservationIgnored private var exact = 0.0
+    private func askLength(_ song: Song) {
+        exact = 0
+        guard edits.of(song) == nil, let id = song.link.wholeMatch(of: #/\/stream\/([0-9a-fA-F]{32})/#)?.1 else { return } // an edit is a file of its own
+        Task {
+            let long = (await site.send("/song-length/\(id)").json["seconds"] as? NSNumber)?.doubleValue ?? 0
+            if long > 0, current?.key == song.key, edits.of(song) == nil { exact = long; soundChanged() }
+        }
+    }
+    private func freshPlay(_ song: Song) {
+        play = nil; told = 0
+        listened = 0; counted = false; lastAt = 0
+        lastFm.started(song)
     }
     private func queueChanged() {
         upNext = queue.items
@@ -438,13 +454,19 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         if queue.mix.isEmpty { mixing = [] }
         source = queue.playlist?.name ?? (mixing.isEmpty ? queue.era ?? sectionName : "Mix")
         place = queue.playlist.map { "Playing from \($0.name)" } ?? (mixing.isEmpty ? queue.era.map { "\(sectionName) · \($0)" } : "Playing from your mix")
-        if current != nil { sound.follow(queue.upNext) }
+        if current != nil { sound.follow(looping ? current : queue.upNext) }
     }
     private func change(_ run: (PlayQueue) -> Void) { run(queue); queueChanged() }
 
     private func songEnded(_ alreadyOn: Bool) {
         remember()
         failures = 0
+        if looping, let song = current {
+            tellListened(done: true)
+            freshPlay(song)
+            if !alreadyOn { sound.play(song) }
+            return queueChanged()
+        }
         movedOn = alreadyOn
         queue.next()
         movedOn = false
@@ -462,7 +484,8 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
     private func soundChanged() {
         if playing != sound.wanted { playing = sound.wanted }
         if waiting != sound.waiting { waiting = sound.waiting }
-        if sound.length > 0, seconds != sound.length { seconds = sound.length }
+        let long = exact > 0 ? exact : sound.length
+        if long > 0, seconds != long { seconds = long }
         if playing, !waiting { failures = 0 }
         tellLockScreen()
     }
@@ -471,6 +494,7 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
     func editChanged(_ song: Song, at: Double?) {
         if let at {
             let edit = edits.of(song), start = edit?.fromFile(at) ?? at
+            askLength(song)
             sound.swap(song, at: edit.map { start >= $0.plays - 1 } == true ? 0 : start)
         }
         queueChanged()
@@ -505,6 +529,11 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         let order = playlists.first { $0.id == queue.playlist?.id }?.songs ?? (queue.playlist?.id == "downloads" ? downloads.items.map(\.song) : [])
         change { $0.setShuffle(!shuffle, order: order) }
         say(shuffle ? "Shuffle on" : "Shuffle off, playing in order")
+    }
+    func toggleLoop() {
+        looping.toggle()
+        queueChanged()
+        say(looping ? "Looping this song" : "Loop off")
     }
     func playNext(_ song: Song) { change { $0.add(song, next: true) }; say("\(songHeading(song, titles)) plays next") }
     func addToQueue(_ song: Song) { change { $0.add(song) }; say("Added to the queue") }

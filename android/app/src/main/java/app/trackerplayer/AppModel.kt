@@ -86,6 +86,8 @@ class AppModel(val app: Application) : Playback.Events {
     var current by mutableStateOf<Song?>(null); private set
     var upNext by mutableStateOf<List<PlayQueue.Item>>(emptyList()); private set
     var shuffle by mutableStateOf(true); private set
+    /** The same song over and over. Next still moves on, and then that song loops. */
+    var looping by mutableStateOf(false); private set
     var source by mutableStateOf(""); private set
     var mixing by mutableStateOf<List<String>>(emptyList()); private set
     var mixStatus by mutableStateOf(""); private set
@@ -173,7 +175,7 @@ class AppModel(val app: Application) : Playback.Events {
         val parts = runCatching { Json.parseToJsonElement(store["trackerTitleParts"] ?: "{}").jsonObject }.getOrDefault(JsonObject(emptyMap()))
         store["trackerTitleParts"] = JsonObject(titles.on.mapValues { JsonPrimitive(it.value) } + parts + (id to JsonPrimitive(on))).toString()
         readSettings()
-        playback.follow(queue.upNext?.let(::item))
+        follow()
     }
 
     private fun readLyricsLook() {
@@ -374,7 +376,9 @@ class AppModel(val app: Application) : Playback.Events {
         val reply = site.send("/donate-config")
         if (!reply.ok || !reply.json.text("url").startsWith("https://")) return
         val cost = reply.json.text("monthlyCost").toDoubleOrNull() ?: 0.0
-        donateText = if (cost > 0) "This site is free with no ads. Keeping it online costs about $${if (cost % 1 == 0.0) cost.toInt() else cost} a month, which I pay myself. If you get use out of it and want to chip in, it all goes to hosting."
+        val raised = reply.json.text("raised").toDoubleOrNull() ?: 0.0
+        fun plain(sum: Double) = if (sum % 1 == 0.0) "${sum.toInt()}" else "$sum"
+        donateText = if (cost > 0) "This site is free with no ads. Keeping it online costs about $${plain(cost)} a month, which I pay myself. If you get use out of it and want to chip in, it all goes to hosting.\n\nThis month: $${plain(raised)} of $${plain(cost)}"
             else "This site is free with no ads, and hosting is free right now. If you get use out of it and want to chip in, it helps cover costs if that ever changes."
         donate = reply.json.text("url")
     }
@@ -407,11 +411,9 @@ class AppModel(val app: Application) : Playback.Events {
     private fun start(song: Song) {
         tellListened(seconds > 0 && lastAt > seconds - 3)
         current?.let { playback.looks.learn(it.key, playback.tone.look(it.key), seconds) }
-        play = null; told = 0
         current = song
         seconds = trackSeconds(song.length).toDouble()
-        listened = 0.0; counted = false; lastAt = 0.0
-        lastFm.started(song)
+        freshPlay(song)
         if (movedOn) movedOn = false else { connect(); playback.play(item(song)) }
         artists.find { it.key == song.artist }?.let { if (it.key !in covers) loadCovers(it) }
         lyrics.songChanged(song)
@@ -423,19 +425,32 @@ class AppModel(val app: Application) : Playback.Events {
     private var place by mutableStateOf<String?>(null)
     private val sectionName get() = artist?.tabs?.find { it.key == section }?.name ?: "Tracker"
 
+    private fun freshPlay(song: Song) {
+        play = null; told = 0
+        listened = 0.0; counted = false; lastAt = 0.0
+        lastFm.started(song)
+    }
+    private fun follow() = playback.follow((if (looping) current else queue.upNext)?.let(::item))
     private fun queueChanged() {
         upNext = queue.items
         shuffle = queue.shuffle
         if (queue.mix.isEmpty()) mixing = emptyList()
         source = queue.playlist?.second ?: if (mixing.isNotEmpty()) "Mix" else queue.era ?: sectionName
         place = queue.playlist?.let { "Playing from ${it.second}" } ?: if (mixing.isNotEmpty()) "Playing from your mix" else queue.era?.let { "$sectionName · $it" }
-        if (current != null) playback.follow(queue.upNext?.let(::item))
+        if (current != null) follow()
     }
     private fun change(run: PlayQueue.() -> Unit) { queue.run(); queueChanged() }
 
     override fun songEnded(movedOn: Boolean) {
         remember()
         failures = 0
+        val again = current
+        if (looping && again != null) {
+            tellListened(true)
+            freshPlay(again)
+            if (!movedOn) playback.play(item(again))
+            return queueChanged()
+        }
         this.movedOn = movedOn
         queue.next()
         this.movedOn = false
@@ -506,6 +521,11 @@ class AppModel(val app: Application) : Playback.Events {
         val order = queue.playlist?.let { (id) -> if (id == DOWNLOADS) downloads.items.map { it.song } else playlists.find { it.id == id }?.songs }.orEmpty()
         change { setShuffle(!shuffle, order) }
         say(if (shuffle) "Shuffle on" else "Shuffle off, playing in order")
+    }
+    fun toggleLoop() {
+        looping = !looping
+        queueChanged()
+        say(if (looping) "Looping this song" else "Loop off")
     }
     fun playNext(song: Song) { change { add(song, next = true) }; say("${songHeading(song, titles)} plays next") }
     fun addToQueue(song: Song) { change { add(song) }; say("Added to the queue") }

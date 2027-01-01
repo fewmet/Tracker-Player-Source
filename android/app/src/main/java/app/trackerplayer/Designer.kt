@@ -236,7 +236,7 @@ fun Modifier.spot(slot: String) = composed {
 }
 
 /** The drawings that belong to one button only; the others say which button they are on. */
-private val SLOTS = mapOf(R.drawable.i_back_song to "previous", R.drawable.i_next_song to "next", R.drawable.i_play to "play", R.drawable.i_pause to "pause", R.drawable.i_shuffle to "shuffle", R.drawable.i_lyrics to "lyrics", R.drawable.i_queue to "queue",
+private val SLOTS = mapOf(R.drawable.i_back_song to "previous", R.drawable.i_next_song to "next", R.drawable.i_play to "play", R.drawable.i_pause to "pause", R.drawable.i_shuffle to "shuffle", R.drawable.i_loop to "loop", R.drawable.i_lyrics to "lyrics", R.drawable.i_queue to "queue",
     R.drawable.i_more to "more", R.drawable.i_settings to "settings", R.drawable.i_pick to "switch", R.drawable.i_eras to "eras", R.drawable.i_search to "search", R.drawable.i_library to "library", R.drawable.i_recent to "history", R.drawable.i_trophy to "leaderboard",
     R.drawable.i_plus to "newplaylist", R.drawable.i_info to "actInfo", R.drawable.i_add_to_playlist to "actPlaylist", R.drawable.i_link to "actLink", R.drawable.i_scrobble to "actScrobble", R.drawable.i_save to "actDownload", R.drawable.i_open_out to "actExternal",
     R.drawable.i_tracker to "actTracker", R.drawable.i_play_next to "actNext", R.drawable.i_to_queue to "actQueue", R.drawable.i_delete to "actRemove", R.drawable.i_close to "close", R.drawable.i_back to "back", R.drawable.i_clear to "clear", R.drawable.i_forward to "arrow", R.drawable.i_down to "dropdown")

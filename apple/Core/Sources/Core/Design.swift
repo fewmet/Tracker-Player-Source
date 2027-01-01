@@ -57,7 +57,7 @@ public struct Design: Decodable, Sendable {
     public func shape(_ id: String) -> Figure? { shapes.first { $0.id == id } }
 
     // ring, disc and tile shrink the icon, so a theme only uses them where there is room to read it
-    private static let roomy: Set = ["previous", "next", "shuffle", "lyrics", "queue", "volume", "muted"], shrinking: Set = ["ring", "disc", "tile"]
+    private static let roomy: Set = ["previous", "next", "shuffle", "loop", "lyrics", "queue", "volume", "muted"], shrinking: Set = ["ring", "disc", "tile"]
     /** What a button is drawn from: the listener's own choice, or the theme's. */
     public func base(_ slot: String, _ conf: DesignSlot?, _ look: DesignLook) -> DesignBase {
         if let own = conf?.base { return own }

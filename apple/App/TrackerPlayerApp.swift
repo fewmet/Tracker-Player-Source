@@ -17,6 +17,7 @@ private let started = Date()
                     Button("Next Song") { model.next() }.keyboardShortcut(.rightArrow)
                     Button("Previous Song") { model.previous() }.keyboardShortcut(.leftArrow)
                     Button(model.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On") { model.toggleShuffle() }
+                    Button(model.looping ? "Turn Loop Off" : "Turn Loop On") { model.toggleLoop() }
                 }
             }
         #else

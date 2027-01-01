@@ -139,7 +139,7 @@ class Design(raw: JsonObject) {
 
     companion object {
         // ring, disc and tile shrink the icon, so a theme only uses them where there is room to read it
-        private val ROOMY = setOf("previous", "next", "shuffle", "lyrics", "queue", "volume", "muted")
+        private val ROOMY = setOf("previous", "next", "shuffle", "loop", "lyrics", "queue", "volume", "muted")
         private val SHRINKING = setOf("ring", "disc", "tile")
         private val COLOR = Regex("#[0-9a-fA-F]{6}")
         private val PICTURE = Regex("^data:image/(png|jpeg|webp|gif);base64,")

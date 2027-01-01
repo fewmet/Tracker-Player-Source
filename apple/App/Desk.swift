@@ -157,6 +157,7 @@ private struct PlayerBar: View {
                     BarBtn(icon: "back_song", label: "Previous song", drawing: 19, slot: "previous") { model.previous() }
                     Button { model.playPause() } label: { PlayFace(size: 38, drawing: 20) }.buttonStyle(Press()).accessibilityLabel(model.playing ? "Pause" : "Play").accessibilityIdentifier("play")
                     BarBtn(icon: "next_song", label: "Next song", drawing: 19, slot: "next") { model.next() }
+                    BarBtn(icon: "loop", label: model.looping ? "Loop is on" : "Loop is off", on: model.looping, dot: model.looping) { model.toggleLoop() }.accessibilityIdentifier("loop")
                 }
                 SeekBar(slim: true)
             }.frame(maxWidth: 620).frame(width: middle)

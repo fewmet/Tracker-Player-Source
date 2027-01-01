@@ -58,6 +58,14 @@ final class PhoneTests: XCTestCase {
             let next = expectation(for: NSPredicate { _, _ in self.any("title").label != title }, evaluatedWith: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [next], timeout: 40), .completed, "next song by itself \(turn)")
         }
+        if tap(any("loop"), "loop") { // the same song again, and with loop off the next one
+            let title = any("title").label
+            sleep(1); shot("05-loop")
+            place.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.3)).tap(); sleep(20)
+            XCTAssertEqual(any("title").label, title, "loop plays the same song again"); shot("05-looped")
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", ".*\\b2:11\\b.*")).firstMatch.exists, "the real length: the list says 2:12 and the player guesses")
+            tap(any("loop"), "loop off")
+        }
         tap(button("More options"), "more options"); sleep(1); shot("06-player-menu")
         if tap(button("Song info"), "info") { sleep(1); shot("16-info"); closeSheet() }
         tap(button("More options"), "more options"); if tap(button("Add to playlist"), "add") {

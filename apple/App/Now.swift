@@ -83,6 +83,8 @@ struct PlayerScreen: View {
                 Spacer()
                 extra("shuffle", model.shuffle ? "Shuffle is on" : "Shuffle is off", model.shuffle) { model.toggleShuffle() }
                 Spacer()
+                extra("loop", model.looping ? "Loop is on" : "Loop is off", model.looping) { model.toggleLoop() }.accessibilityIdentifier("loop")
+                Spacer()
                 extra("queue", "Up next", nil) { nav.queue = true }
             }.padding(.horizontal, -8).padding(.top, 16).padding(.bottom, 18)
         }.padding(.horizontal, 24).frame(maxWidth: 520).frame(maxWidth: .infinity)

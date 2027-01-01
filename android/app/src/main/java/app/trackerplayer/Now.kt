@@ -128,13 +128,14 @@ import kotlin.random.Random
         Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 18.dp), Arrangement.SpaceBetween) {
             Extra(R.drawable.i_lyrics, "Lyrics", false, Modifier.testTag("lyrics").offset((-8).dp)) { nav.lyrics = true }
             Extra(R.drawable.i_shuffle, if (model.shuffle) "Shuffle is on" else "Shuffle is off", model.shuffle) { model.toggleShuffle() }
+            Extra(R.drawable.i_loop, if (model.looping) "Loop is on" else "Loop is off", model.looping, Modifier.testTag("loop")) { model.toggleLoop() }
             Extra(R.drawable.i_queue, "Up next", false, Modifier.offset(8.dp)) { nav.queue = true }
         }
     }
 }
 /** [on] puts the site's small dot under an icon that is switched on. */
 @Composable private fun Extra(icon: Int, label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) = Box(modifier.press(onClick = onClick).size(44.dp).grounded(slotOf(icon), Color.Transparent, CircleShape), Alignment.Center) {
-    Pic(icon, 22.dp, if (on) look.accent else look.muted, label, off = icon == R.drawable.i_shuffle && !on)
+    Pic(icon, 22.dp, if (on) look.accent else look.muted, label, off = (icon == R.drawable.i_shuffle || icon == R.drawable.i_loop) && !on)
     if (on) Box(Modifier.align(Alignment.BottomCenter).size(4.dp).background(look.accent, CircleShape))
 }
 

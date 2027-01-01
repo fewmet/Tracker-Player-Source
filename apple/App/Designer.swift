@@ -217,7 +217,7 @@ struct Icon: View {
     let name: String, size: CGFloat, slot: String?, off: Bool
     /** `slot` is the button as Customize knows it, where the drawing alone does not tell. `off` fades a picture, which can't change its colour. */
     init(_ name: String, _ size: CGFloat, slot: String? = nil, off: Bool = false) { self.name = name; self.size = size; self.slot = slot ?? Self.slots[name]; self.off = off }
-    private static let slots = ["back_song": "previous", "next_song": "next", "play": "play", "pause": "pause", "shuffle": "shuffle", "lyrics": "lyrics", "queue": "queue", "more": "more", "settings": "settings", "pick": "switch",
+    private static let slots = ["back_song": "previous", "next_song": "next", "play": "play", "pause": "pause", "shuffle": "shuffle", "loop": "loop", "lyrics": "lyrics", "queue": "queue", "more": "more", "settings": "settings", "pick": "switch",
         "eras": "eras", "search": "search", "library": "library", "recent": "history", "trophy": "leaderboard", "plus": "newplaylist", "info": "actInfo", "add_to_playlist": "actPlaylist", "link": "actLink", "scrobble": "actScrobble", "save": "actDownload",
         "open_out": "actExternal", "tracker": "actTracker", "play_next": "actNext", "to_queue": "actQueue", "delete": "actRemove", "close": "close", "back": "back", "clear": "clear", "forward": "arrow", "down": "dropdown"]
     var body: some View {

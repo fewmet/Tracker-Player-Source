@@ -13,7 +13,7 @@ The apps are at https://github.com/fewmet/Tracker-Player-Desktop/releases.
 | `sound` | How that engine becomes `site/sound-engine.js` (`wasm.sh`), and its checks |
 | `editor` | The page around `site/editor.js` in the phone apps. `tools/editor.py` puts it into them |
 
-Source of version Windows 2.2.0, iPhone 2.1.0, Android 1.1.0 and the site of 31 December 2026.
+Source of version 2.2.0 for Windows, Mac, iPhone and Android, and the site of 31 December 2026.
 
 ## Build
 - iPhone: `apple/Package.swift`, with Swift 6 and an iOS 18 SDK. `apple/project.yml` is for XcodeGen on a Mac.
