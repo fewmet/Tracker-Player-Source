@@ -366,13 +366,13 @@ private struct AccountSheet: View {
                         }.disabled(busy)
                         second("Back") { go(.login) }
                     } else if mode == .delete {
-                        text(Text("This deletes your account, synced playlists, your saved design and leaderboard spots for good. Playlists and the design already on this device stay here."))
+                        text(Text("This deletes your account, synced playlists, your saved design, synced edited songs and leaderboard spots for good. Playlists, edited songs and the design already on this device stay here."))
                         Field(hint: "Password", text: $password, limit: 200, secret: true).textContentType(.password)
                         problem
                         second("Delete my account", danger: true) { run { await model.deleteAccount(password) } done: { model.say("Account deleted") } }.disabled(busy)
                         second("Back") { go(.login) }
                     } else {
-                        text(Text("Logged in as \(Text(who).bold().foregroundStyle(look.text)). Your playlists, settings and design follow you to any device you log in on."))
+                        text(Text("Logged in as \(Text(who).bold().foregroundStyle(look.text)). Your playlists, settings, design and edited songs follow you to any device you log in on."))
                         if !note.isEmpty { Text(note).font(.system(size: 13)).foregroundStyle(look.accent) }
                         second("Change password") { go(.password) }
                         second("Log out") { run { await model.logOut(); return nil } done: { model.say("Logged out - your playlists stay on this device") } }.disabled(busy).accessibilityIdentifier("logout")
@@ -381,7 +381,7 @@ private struct AccountSheet: View {
                 } else {
                     let new = mode == .new
                     HStack(spacing: 6) { tab("Log in", !new) { go(.login) }; tab("Create account", new) { go(.new) } }
-                    text(Text(new ? "Pick a username - it shows on the leaderboards. No email needed." : "Log in to get your playlists, settings and design on this device."))
+                    text(Text(new ? "Pick a username - it shows on the leaderboards. No email needed." : "Log in to get your playlists, settings, design and edited songs on this device."))
                     Field(hint: "Username", text: $name, limit: 20).textContentType(.username).accessibilityIdentifier("username")
                     Field(hint: new ? "Password (8+ characters)" : "Password", text: $password, limit: 200, secret: true).textContentType(new ? .newPassword : .password).accessibilityIdentifier("password")
                     if new { Field(hint: "Type the password again", text: $again, limit: 200, secret: true).textContentType(.newPassword) }

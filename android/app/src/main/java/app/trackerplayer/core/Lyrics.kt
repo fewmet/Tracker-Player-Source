@@ -139,8 +139,9 @@ private class Move(val both: Boolean, val by: Int?)
 
 /** Lines nobody heard, or that were heard in the wrong place, get their moment from timed lyrics.
  *  Those may be of another cut: they are moved by as much as the lines around are apart in the two. */
-private fun fillFromTimed(best: MutableList<Heard?>, words: List<String>, lineOf: List<Int>, silent: MutableList<Boolean>, timed: List<Heard>) {
+private fun fillFromTimed(best: MutableList<Heard?>, words: List<String>, lineOf: List<Int>, silent: MutableList<Boolean>, timed: List<Heard>, sure: List<Boolean>) {
     val hits = findWords(words, timed)
+    if (keepToLines(best, hits, lineOf, sure)) return
     // how far the timed lyrics have to move at each word, or null when that isn't clear
     fun moves(): List<Move> {
         fun near(order: IntProgression): Array<Int?> {
@@ -189,6 +190,43 @@ private fun fillFromTimed(best: MutableList<Heard?>, words: List<String>, lineOf
     }
 }
 
+/** When the timed lyrics run alongside the song from start to end, only moved by one amount, their lines say where a word can be.
+    What was heard outside its own line was heard at the wrong moment, unless both listens heard it there (sure). */
+private fun keepToLines(best: MutableList<Heard?>, hits: List<Heard?>, lineOf: List<Int>, sure: List<Boolean>): Boolean {
+    val opens = lineOf.indices.filter { hits[it]?.sure == 2 && lineOf[it] != lineOf.getOrNull(it - 1) }
+    val apart = opens.mapNotNull { i -> best[i]?.let { it.from - hits[i]!!.from } }
+    fun beside(one: Int, list: List<Int>) = list.filter { abs(it - one) <= 20 }
+    val most = apart.map { beside(it, apart) }.maxByOrNull { it.size } ?: return false
+    if (most.size < 6 || most.size < apart.size * 0.4) return false
+    val by = most.sorted()[most.size / 2]
+    // lines in a row that agree on another amount: this is another cut, with something added or left out
+    if (apart.indices.any { abs(apart[it] - by) > 40 && apart.size >= it + 5 && beside(apart[it], apart.subList(it, it + 5)).size == 5 }) return false
+
+    val starts = HashMap<Int, Int>()
+    opens.forEach { i ->
+        val hit = hits[i]!!
+        val at = hit.from + by
+        val heard = best[i]
+        if (heard == null || !sure[i] && abs(heard.from - at) > 60) best[i] = Heard(hit.word, at, hit.to + by)
+        starts[lineOf[i]] = best[i]!!.from
+    }
+    val first = HashMap<Int, Int>()
+    val end = HashMap<Int, Int>()
+    lineOf.forEachIndexed { i, line -> first.putIfAbsent(line, i); end[line] = i + 1 }
+    val fast = 12 // nobody sings more words than one in this time
+    var done = -1
+    for (i in best.indices) {
+        val at = best[i]?.from ?: continue
+        val line = lineOf[i]
+        val from = starts[line]
+        val to = starts[line + 1]
+        val outside = from != null && at < from + (i - first[line]!!) * fast || to != null && at > to - (end[line]!! - i) * fast
+        val opener = i == first[line] && from != null
+        if (at < done || !opener && !sure[i] && outside) best[i] = null else done = at
+    }
+    return true
+}
+
 /** When each word of each line is sung (hundredths of a second, last one is the line's end), or null when the lyrics are not what is sung. */
 fun lyricTimesByEar(lines: List<String>, ears: List<List<Heard>>, timed: List<Heard> = emptyList()): List<List<Int>>? {
     val split = lines.map { if (it.isEmpty()) emptyList() else it.split(" ") }
@@ -196,6 +234,7 @@ fun lyricTimesByEar(lines: List<String>, ears: List<List<Heard>>, timed: List<He
     val lineOf = split.flatMapIndexed { i, line -> line.map { i } }
     val ranked = ears.map { findWords(words, it) }.sortedByDescending { hits -> hits.count { it != null } }
     val best = ranked.firstOrNull() ?: return null
+    val sure = best.mapIndexed { i, hit -> val other = ranked.getOrNull(1)?.get(i); hit != null && other != null && abs(hit.from - other.from) <= 10 }
     ranked.getOrNull(1)?.let { other ->
         val next = DoubleArray(words.size)
         var at = Double.POSITIVE_INFINITY
@@ -217,8 +256,13 @@ fun lyricTimesByEar(lines: List<String>, ears: List<List<Heard>>, timed: List<He
         first += line.size
     }
     if (best.count { it != null }.toDouble() / max(words.size, 1) < 0.4 || linesHit.toDouble() / split.count { it.isNotEmpty() } < 0.55) return null
-    if (timed.isNotEmpty()) fillFromTimed(best, words, lineOf, silent, timed)
-    val pace = 30.0
+    // several words at one moment: the listener knew the words there, but not when they were sung
+    val heaped = best.mapIndexed { i, hit -> val before = best.getOrNull(i - 1); val after = best.getOrNull(i + 1); hit != null && before != null && after != null && after.from - before.from < 12 }
+    for (i in best.indices) if (heaped[i] || heaped.getOrElse(i - 1) { false } || heaped.getOrElse(i + 1) { false }) best[i] = null
+    if (timed.isNotEmpty()) fillFromTimed(best, words, lineOf, silent, timed, sure)
+    // words nobody heard go at the pace of this song at most
+    val paces = best.indices.mapNotNull { i -> val a = best[i]; val b = best.getOrNull(i + 1); if (a != null && b != null && lineOf[i] == lineOf[i + 1]) b.from - a.from else null }.sorted()
+    val pace = if (paces.size < 20) 30.0 else paces[paces.size / 2].coerceIn(15, 30).toDouble()
     val starts = best.map { it?.from }.toMutableList()
     val ends = best.map { it?.to }.toMutableList()
     var i = 0
@@ -226,7 +270,7 @@ fun lyricTimesByEar(lines: List<String>, ears: List<List<Heard>>, timed: List<He
         if (starts[i] == null) {
             var to = i
             while (to < words.size && starts[to] == null) to += 1
-            val from = if (i > 0) ends[i - 1]!!.toDouble() else max((starts.getOrNull(to) ?: 0) - (to - i) * pace, 0.0)
+            val from = if (i > 0) min(ends[i - 1]!!, starts.getOrNull(to) ?: Int.MAX_VALUE).toDouble() else max((starts.getOrNull(to) ?: 0) - (to - i) * pace, 0.0)
             val each = if (to < words.size) min(max(starts[to]!! - from, 0.0) / (to - i), pace) else pace
             // words that open the next heard word's line wait for it, or that line would start in the pause before it
             val pause = if (to < words.size) max(starts[to]!! - from - (to - i) * each, 0.0) else 0.0
@@ -260,7 +304,9 @@ fun useWordTimes(rows: List<LyricRow>, words: List<List<Int>>?, at: List<Double>
         val was = row.t
         val times = words[i].map { it / 100.0 }
         if (times.size < 2) {
-            row.t = if (at == null) done else max(row.t, done)
+            // an ad-lib on its own belongs to the line after it, so it doesn't light up through a long intro
+            val next = words.drop(i + 1).firstOrNull { it.size > 1 }
+            row.t = if (at == null) max(done, next?.let { it[0] / 100.0 - 2.5 } ?: 0.0) else max(row.t, done)
             return@forEachIndexed
         }
         val sung = times.dropLast(1)
@@ -319,10 +365,20 @@ fun lyricLetters(row: LyricRow, time: Double): Double {
     val texts = row.main.split(" ")
     var i = words.size - 1
     while (i > 0 && words[i] > time) i -= 1
-    val next = words.getOrNull(i + 1) ?: row.end
-    val takes = 0.1 + texts[i].length * 0.06
-    val part = min(max((time - words[i]) / max(min(next - words[i], takes), 0.04), 0.0), 1.0)
-    return texts.take(i).sumOf { it.length + 1 } + texts[i].length * part
+    val last = i + 1 == words.size
+    val long = texts[i].length
+    val room = max((if (last) row.end else words[i + 1]) - words[i], 0.04)
+    val takes = 0.1 + long * 0.06
+    // runs on into the next word, and waits at the end of a word only when the voice really pauses
+    val pauses = room > takes + 0.35
+    val through = ((time - words[i]) / if (pauses) takes else room).coerceIn(0.0, 1.0)
+    return texts.take(i).sumOf { it.length + 1 } + (if (pauses || last) long else long + 1) * (if (pauses) 1 - (1 - through) * (1 - through) else through)
+}
+
+/** The line is over and the next one is far off: it doesn't stay lit through a long instrumental. */
+fun lyricRests(rows: List<LyricRow>, index: Int, time: Double): Boolean {
+    val row = rows.getOrNull(index) ?: return false
+    return row.words != null && time > row.end + 2 && (rows.getOrNull(index + 1)?.t ?: Double.POSITIVE_INFINITY) > row.end + 2.4
 }
 
 class TimedLyrics(val rows: List<LyricRow>, val fromVoice: Boolean, val exact: Boolean)

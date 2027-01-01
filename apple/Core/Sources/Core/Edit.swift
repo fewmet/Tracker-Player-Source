@@ -9,11 +9,15 @@ public struct SongEdit: Equatable, Sendable {
     public let parts: [Part], length: Double
     /** The text the editor gave, for opening it again. */
     public let text: String
+    /** Everything that decides how it sounds: a, b, fade in, fade out, gap and track of every part. */
+    private let numbers: [Double]
+    public func sounds(like other: SongEdit) -> Bool { numbers.count == other.numbers.count && zip(numbers, other.numbers).allSatisfy { abs($0 - $1) < 1e-6 } }
     public init?(_ text: String) {
         guard let raw = parseJSON(text) as? JSON, let list = raw["parts"] as? [JSON], !list.isEmpty else { return nil }
         parts = list.compactMap { part in (part["a"] as? NSNumber).flatMap { a in (part["b"] as? NSNumber).map { Part(a: a.doubleValue, b: $0.doubleValue, gap: (part["gap"] as? NSNumber)?.doubleValue ?? 0) } } }
         guard parts.count == list.count, parts.allSatisfy({ $0.b > $0.a }) else { return nil }
         length = (raw["length"] as? NSNumber)?.doubleValue ?? 0
+        numbers = list.flatMap { part in ["a", "b", "in", "out", "gap", "track"].map { (part[$0] as? NSNumber)?.doubleValue ?? 0 } }
         self.text = text
     }
     /** How long the edited song plays: where the last part ends, on either track. */

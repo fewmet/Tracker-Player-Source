@@ -51,6 +51,16 @@ pub fn unfold(kept: &[Kept], length: f64) -> Vec<Part> {
     if all.is_empty() { vec![Part { a: 0.0, b: length, at: 0.0, rise: 0.0, fall: 0.0, track: 0 }] } else { in_order(all) }
 }
 pub fn is_whole(kept: &[Kept], length: f64) -> bool { matches!(kept, [one] if one.a < 0.001 && one.b > length - 0.001 && one.rise == 0.0 && one.fall == 0.0) }
+/// Whether two edits sound the same, whatever device they were made on.
+pub fn same_sound(one: &[Kept], two: &[Kept]) -> bool {
+    one.len() == two.len() && one.iter().zip(two).all(|(x, y)| x.track == y.track && [(x.a, y.a), (x.b, y.b), (x.rise, y.rise), (x.fall, y.fall), (x.gap, y.gap)].iter().all(|(x, y)| (x - y).abs() < 1e-6))
+}
+/// Whether what the account holds for a song, its parts or None for the whole song, still has to be done here. `mine` is the edit here and when it was
+/// made: 0 once the account has it, None from before edits followed an account. What was changed here and not sent yet goes first.
+pub fn is_new(theirs: Option<&[Kept]>, mine: Option<(&[Kept], Option<u64>)>, gone: bool) -> bool {
+    if gone || mine.is_some_and(|m| m.1.unwrap_or(0) > 0) { return false; }
+    match theirs { Some(theirs) => !mine.is_some_and(|m| same_sound(m.0, theirs)), None => mine.is_some() }
+}
 pub fn length_of(kept: &[Kept]) -> f64 { let mut at = 0.0; kept.iter().fold(0.0, |end, part| { at += part.gap + part.b - part.a; f64::max(end, at) }) }
 /// Where a moment of the edited song is in the file.
 pub fn to_file(kept: &[Kept], mut at: f64) -> f64 {
@@ -304,6 +314,19 @@ mod tests {
         // a slice alone changes nothing
         let cut = flat(&[part(0.0, 5.0, 0.0, 0), part(5.0, 60.0, 5.0, 0)]);
         assert!(is_whole(&cut, 60.0) && !is_whole(&kept, 60.0));
+    }
+    #[test]
+    fn edits_from_other_devices() {
+        let kept = flat(&[part(10.0, 20.0, 10.0, 0), part(30.0, 40.0, 22.0, 0)]);
+        let faded = vec![kept[0], Kept { rise: 2.0, ..kept[1] }];
+        assert!(is_new(Some(&kept), None, false) && !is_new(Some(&kept), Some((&kept, Some(0))), false) && !is_new(Some(&kept), None, true));
+        assert!(is_new(Some(&faded), Some((&kept, Some(0))), false) && !is_new(Some(&faded), Some((&kept, Some(5))), false) && is_new(Some(&faded), Some((&kept, None)), false));
+        assert!(is_new(None, Some((&kept, Some(0))), false) && !is_new(None, None, false) && !is_new(None, Some((&kept, Some(5))), false));
+        // another device can read the file as a little longer than this one does, and a fade can be longer than its part
+        let long = [Kept { a: 28.0, b: 30.2, rise: 9.0, fall: 0.0, gap: 0.0, track: 0 }];
+        let (raw, mut out) = (drums(), vec![]);
+        let bytes = write_wav(&raw, &spans(&long, raw.rate, 30.0), &mut out).unwrap();
+        assert_eq!((bytes, out.len()), (44 + 2 * 17600, 44 + 2 * 17600));
     }
     #[test]
     fn a_part_covers_what_is_under_it() {

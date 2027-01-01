@@ -186,8 +186,9 @@ fn moves(best: &[Option<Heard>], hits: &[Option<Heard>], line_of: &[usize], sile
 }
 /// Lines nobody heard, or that were heard in the wrong place, get their moment from timed lyrics.
 /// Those may be of another cut: they are moved by as much as the lines around are apart in the two.
-fn fill_from_timed(best: &mut [Option<Heard>], words: &[&str], line_of: &[usize], mut silent: Vec<bool>, timed: &[Heard]) {
+fn fill_from_timed(best: &mut [Option<Heard>], words: &[&str], line_of: &[usize], mut silent: Vec<bool>, timed: &[Heard], sure: &[bool]) {
     let hits = find_words(words, timed, false);
+    if keep_to_lines(best, &hits, line_of, sure) { return; }
     let wrong: Vec<usize> = moves(best, &hits, line_of, &silent).into_iter().enumerate().filter(|(i, step)| match (step, &best[*i], &hits[*i]) {
         ((true, Some(by)), Some(heard), Some(hit)) if hit.sure >= 0 => (heard.from - hit.from - by).abs() > if hit.sure > 0 { 100 } else { 150 },
         _ => false,
@@ -203,6 +204,38 @@ fn fill_from_timed(best: &mut [Option<Heard>], words: &[&str], line_of: &[usize]
         }
         if let Some(hit) = &best[i] { done = hit.from; }
     }
+}
+/// When the timed lyrics run alongside the song from start to end, only moved by one amount, their lines say where a word can be.
+/// What was heard outside its own line was heard at the wrong moment, unless both listens heard it there (sure).
+fn keep_to_lines(best: &mut [Option<Heard>], hits: &[Option<Heard>], line_of: &[usize], sure: &[bool]) -> bool {
+    let opens: Vec<(usize, &Heard)> = hits.iter().enumerate().filter_map(|(i, hit)| Some((i, hit.as_ref().filter(|hit| hit.sure == 2 && (i == 0 || line_of[i] != line_of[i - 1]))?))).collect();
+    let apart: Vec<i64> = opens.iter().filter_map(|(i, hit)| Some(best[*i].as_ref()?.from - hit.from)).collect();
+    let beside = |one: i64, list: &[i64]| list.iter().copied().filter(|other| (other - one).abs() <= 20).collect::<Vec<_>>();
+    let mut most = Vec::new();
+    for one in &apart { let now = beside(*one, &apart); if now.len() > most.len() { most = now; } }
+    if most.len() < 6 || (most.len() as f64) < apart.len() as f64 * 0.4 { return false; }
+    most.sort();
+    let by = most[most.len() / 2];
+    // lines in a row that agree on another amount: this is another cut, with something added or left out
+    if apart.windows(5).any(|five| (five[0] - by).abs() > 40 && beside(five[0], five).len() == 5) { return false; }
+
+    let (mut starts, mut first, mut end) = (HashMap::new(), HashMap::new(), HashMap::new());
+    for (i, hit) in opens {
+        let at = hit.from + by;
+        if best[i].as_ref().is_none_or(|heard| !sure[i] && (heard.from - at).abs() > 60) { best[i] = Some(Heard { word: hit.word.clone(), from: at, to: hit.to + by, sure: 0 }); }
+        if let Some(heard) = &best[i] { starts.insert(line_of[i], heard.from); }
+    }
+    for (i, line) in line_of.iter().enumerate() { first.entry(*line).or_insert(i); end.insert(*line, i + 1); }
+    const FAST: i64 = 12; // nobody sings more words than one in this time
+    let mut done = -1;
+    for i in 0..best.len() {
+        let (Some(at), line) = (best[i].as_ref().map(|heard| heard.from), line_of[i]) else { continue };
+        let (from, to) = (starts.get(&line), starts.get(&(line + 1)));
+        let outside = from.is_some_and(|from| at < from + (i - first[&line]) as i64 * FAST) || to.is_some_and(|to| at > to - (end[&line] - i) as i64 * FAST);
+        let opener = i == first[&line] && from.is_some();
+        if at < done || !opener && !sure[i] && outside { best[i] = None; } else { done = at; }
+    }
+    true
 }
 /// When the first heard word after each word starts.
 fn next_heard(best: &[Option<Heard>]) -> Vec<i64> {
@@ -224,7 +257,9 @@ fn times_by_ear(lines: &[&str], ears: &[Vec<Heard>], timed: &[Heard]) -> Option<
     ranked.sort_by_key(|list| std::cmp::Reverse(hits(list)));
     let mut ranked = ranked.into_iter();
     let mut best = ranked.next()?;
+    let mut sure = vec![false; words.len()];
     if let Some(other) = ranked.next() {
+        for i in 0..words.len() { sure[i] = matches!((&best[i], &other[i]), (Some(a), Some(b)) if (a.from - b.from).abs() <= 10); }
         let (next, mut done) = (next_heard(&best), -1);
         for i in 0..words.len() {
             if best[i].is_none() && let Some(hit) = &other[i] && hit.from > done && hit.from < next[i] { best[i] = Some(hit.clone()); }
@@ -239,14 +274,20 @@ fn times_by_ear(lines: &[&str], ears: &[Vec<Heard>], timed: &[Heard]) -> Option<
         first += line.len();
     }
     if (hits(&best) as f64 / words.len().max(1) as f64) < 0.4 || (lines_hit as f64 / split.iter().filter(|l| !l.is_empty()).count() as f64) < 0.55 { return None; }
-    if !timed.is_empty() { fill_from_timed(&mut best, &words, &line_of, silent, timed); }
-    let (pace, mut i) = (30.0, 0);
+    // several words at one moment: the listener knew the words there, but not when they were sung
+    let heaped: Vec<usize> = (1..best.len().saturating_sub(1)).filter(|i| matches!((&best[i - 1], &best[*i], &best[i + 1]), (Some(a), Some(_), Some(b)) if b.from - a.from < 12)).collect();
+    for i in heaped { best[i - 1..=i + 1].fill(None); }
+    if !timed.is_empty() { fill_from_timed(&mut best, &words, &line_of, silent, timed, &sure); }
+    // words nobody heard go at the pace of this song at most
+    let mut paces: Vec<i64> = (1..best.len()).filter(|i| line_of[*i] == line_of[i - 1]).filter_map(|i| Some(best[i].as_ref()?.from - best[i - 1].as_ref()?.from)).collect();
+    paces.sort();
+    let (pace, mut i) = (if paces.len() < 20 { 30.0 } else { paces[paces.len() / 2].clamp(15, 30) as f64 }, 0);
     let (mut starts, mut ends): (Vec<_>, Vec<_>) = best.iter().map(|h| (h.as_ref().map(|h| h.from), h.as_ref().map(|h| h.to))).unzip();
     while i < words.len() {
         if starts[i].is_none() {
             let to = (i..words.len()).find(|n| starts[*n].is_some()).unwrap_or(words.len());
             let found = starts.get(to).copied().flatten();
-            let from = if i > 0 { ends[i - 1].unwrap() as f64 } else { (found.unwrap_or(0) as f64 - (to - i) as f64 * pace).max(0.0) };
+            let from = if i > 0 { ends[i - 1].unwrap().min(found.unwrap_or(i64::MAX)) as f64 } else { (found.unwrap_or(0) as f64 - (to - i) as f64 * pace).max(0.0) };
             let each = found.map_or(pace, |at| ((at as f64 - from).max(0.0) / (to - i) as f64).min(pace));
             // words that open the next heard word's line wait for it, or that line would start in the pause before it
             let pause = found.map_or(0.0, |at| (at as f64 - from - (to - i) as f64 * each).max(0.0));
@@ -279,7 +320,9 @@ fn use_word_times(rows: &mut [Row], words: Option<&[Vec<i64>]>, at: Option<&[f64
         let above = if i > 0 { rows[i - 1].t + 0.05 } else { 0.0 };
         let (row, times): (_, Vec<f64>) = (&mut rows[i], words[i].iter().map(|t| *t as f64 / 100.0).collect());
         let Some((&end, sung)) = times.split_last().filter(|(_, sung)| !sung.is_empty()) else {
-            row.t = if at.is_none() { done } else { row.t.max(done) };
+            // an ad-lib on its own belongs to the line after it, so it doesn't light up through a long intro
+            let next = words[i + 1..].iter().find(|line| line.len() > 1).map_or(0.0, |line| line[0] as f64 / 100.0 - 2.5);
+            row.t = if at.is_none() { done.max(next) } else { row.t.max(done) };
             continue;
         };
         let was = row.t;
@@ -329,9 +372,16 @@ pub fn beyond(row: &Row, time: f64) -> f64 { if row.words.is_some() { (time - ro
 pub fn letters(row: &Row, time: f64) -> f64 {
     let Some(words) = &row.words else { return ((time - row.t) / (row.sung * 0.85)).clamp(0.0, 1.0) * row.main.units() as f64 };
     let i = words.iter().rposition(|t| *t <= time).unwrap_or(0);
-    let (next, long) = (words.get(i + 1).copied().unwrap_or(row.end), row.texts[i].units() as f64);
-    let part = ((time - words[i]) / (next - words[i]).min(0.1 + long * 0.06).max(0.04)).clamp(0.0, 1.0);
-    row.texts[..i].iter().map(|t| t.units() as f64 + 1.0).sum::<f64>() + long * part
+    let (next, long) = (words.get(i + 1), row.texts[i].units() as f64);
+    let (room, takes) = ((next.unwrap_or(&row.end) - words[i]).max(0.04), 0.1 + long * 0.06);
+    // runs on into the next word, and waits at the end of a word only when the voice really pauses
+    let pauses = room > takes + 0.35;
+    let through = ((time - words[i]) / if pauses { takes } else { room }).clamp(0.0, 1.0);
+    row.texts[..i].iter().map(|t| t.units() as f64 + 1.0).sum::<f64>() + if pauses || next.is_none() { long } else { long + 1.0 } * if pauses { 1.0 - (1.0 - through).powi(2) } else { through }
+}
+/// The line is over and the next one is far off: it doesn't stay lit through a long instrumental.
+pub fn rests(rows: &[Row], index: usize, time: f64) -> bool {
+    rows.get(index).is_some_and(|row| row.words.is_some() && time > row.end + 2.0 && rows.get(index + 1).is_none_or(|next| next.t > row.end + 2.4))
 }
 
 #[derive(Default, Debug)]

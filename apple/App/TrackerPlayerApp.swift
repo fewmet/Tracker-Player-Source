@@ -134,6 +134,8 @@ private struct Root: View {
         .overlay { if let slot = design.editing { ButtonEditor(slot: slot) } }
         .overlay { if let ask = nav.ask { AskBox(ask: ask) { nav.ask = nil }.transition(.opacity) } }.animation(.easeOut(duration: 0.18), value: nav.ask == nil)
         .overlay { if let year = nav.wrapped { WrappedScreen(year: year) { nav.wrapped = nil }.transition(.opacity) } }.animation(.easeOut(duration: 0.18), value: nav.wrapped == nil)
+        // in the window, though nobody sees it: outside of one the system puts a page to sleep
+        .background { if let job = model.edits.making { EditorPage(key: job.one.key, link: job.one.link, making: job).id(job.turn).frame(width: 1, height: 1).opacity(0.02).allowsHitTesting(false).accessibilityHidden(true) } }
         .overlay { if let song = nav.editing { EditorScreen(song: song) { nav.editing = nil }.transition(.opacity) } }.animation(.easeOut(duration: 0.18), value: nav.editing == nil)
         .task(id: model.username) { await nav.wrappedNotice() }
         .background(look.bg.ignoresSafeArea())
@@ -149,7 +151,7 @@ private struct Root: View {
             #endif
         }.onChange(of: model.artist?.key) { nav.releasedNotice() }
         .onChange(of: nav.tab) { opened.insert(nav.tab) }
-        .onChange(of: phase) { if phase == .active { model.comeBack() } else { design.save() } }
+        .onChange(of: phase) { if phase == .active { model.comeBack() } else { design.save() }; if phase == .background { model.edits.wentAway() } }
         .onChange(of: model.eras.isEmpty) {
             Logger(subsystem: "app.trackerplayer", category: "start").log("songs on screen after \(Int(Date().timeIntervalSince(started) * 1000), privacy: .public) ms")
         }

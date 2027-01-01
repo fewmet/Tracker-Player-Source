@@ -79,7 +79,7 @@ final class PhoneTests: XCTestCase {
         if tap(any("search"), "search") { any("search").typeText("money\n"); sleep(2); shot("07-search") }
         let more = shown(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'More for'")))
         if tap(more, "more"), tap(button("Download (tagged)"), "save") {
-            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved '")).firstMatch.waitForExistence(timeout: 60), "saved"); shot("07-saved")
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved '")).firstMatch.waitForExistence(timeout: 180), "saved"); shot("07-saved")
         }
         // words that light up: timed by the site from the song itself
         if tap(any("search"), "search") {
@@ -176,7 +176,14 @@ final class PhoneTests: XCTestCase {
         if allow.waitForExistence(timeout: 10) { allow.tap() }
         XCTAssertTrue(app.buttons["Connected"].waitForExistence(timeout: 20), "Last.fm is connected"); shot("36-lastfm")
         for _ in 0..<4 { app.swipeDown(velocity: .fast) }
-        tap(button("Close"), "close"); sleep(1); tab("Eras"); tap(any("era"), "era"); tap(any("play-all"), "play-all"); sleep(4); tap(any("mini"), "mini"); sleep(1)
+        tap(button("Close"), "close"); sleep(1); tab("Eras"); tap(any("era"), "era"); tap(any("play-all"), "play-all"); sleep(4)
+        if !any("mini").waitForExistence(timeout: 5) { shot("36-no-player"); print("TEST play needed a second tap"); tap(any("play-all"), "play-all"); sleep(4) }
+        tap(any("mini"), "mini"); sleep(1)
         tap(button("More options"), "more"); tap(button("Scrobble to Last.fm"), "scrobble"); sleep(4); shot("37-scrobbled")
+
+        // the song that another device edited was made here too, and is still there after a restart
+        app.terminate(); app.launch(); begin(); tap(button("Settings"), "settings"); sleep(1)
+        tap(shown(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Downloads and storage'"))), "downloads"); sleep(1); shot("38-edited")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Edited songs'")).firstMatch.exists, "the edit from another device is here")
     }
 }

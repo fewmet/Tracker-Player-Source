@@ -167,7 +167,7 @@ struct LyricsScreen: View {
 
 private struct Spark { let x, y, size, vx, vy: CGFloat, born: Double }
 /** Where the light on the words is now, for the sparks to fall from. */
-private final class Tip: @unchecked Sendable { var row = CGRect.zero, spot: CGPoint?, sparks: [Spark] = [] }
+private final class Tip: @unchecked Sendable { var line = -1, row = CGRect.zero, spot: CGPoint?, sparks: [Spark] = [] }
 
 /** The words light up letter by letter on the song's own clock; the line being sung stays in the middle. */
 private struct TimedWords: View {
@@ -175,6 +175,10 @@ private struct TimedWords: View {
     @Environment(\.desk) private var desk
     let rows: [LyricRow], version: Int, size: CGFloat
     @State private var current = -1
+    /** The line in the middle: the page sets off a moment before the line does, so it is in place when it starts. */
+    @State private var shown = -1
+    /** The line being sung is over and the next one is far off. */
+    @State private var rests = false
     /** Off until the page has gone to the line being sung: it goes there at once, not past every line before it. */
     @State private var gliding = false
     @State private var touched = Date.distantPast
@@ -183,7 +187,7 @@ private struct TimedWords: View {
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        let style = model.lyricsLook
+        let style = model.lyricsLook, edge: CGFloat = desk ? (style.cover ? 0 : side) : 20
         GeometryReader { box in
             ScrollViewReader { page in
                 ScrollView {
@@ -193,19 +197,23 @@ private struct TimedWords: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     if !rows[i].main.isEmpty { words(rows[i], i, shimmer: style.shimmer && !still) }
                                     if !rows[i].adlibs.isEmpty { adlibs(rows[i], i) }
-                                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+                                }
+                                .padding(.trailing, max(0, box.size.width - 2 * edge) * 0.08) // room for the line being sung to grow
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+                                .scaleEffect(i == current && !rests ? Light.grown : 1, anchor: .leading)
+                                .animation(still ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.5), value: i == current && !rests)
                             }.buttonStyle(Press()).id(i).accessibilityAddTraits(i == current ? .isSelected : []).accessibilityHint("Skips to this line")
                         }
-                    }.padding(.horizontal, desk ? (style.cover ? 0 : side) : 20).padding(.top, 12).padding(.bottom, box.size.height / 2)
+                    }.padding(.horizontal, edge).padding(.top, 12).padding(.bottom, box.size.height / 2)
                 }
                 .accessibilityIdentifier("words")
                 .onScrollPhaseChange { _, phase in if phase == .interacting || phase == .tracking { touched = .now } }
                 .onChange(of: version) { // better times for the same song: the lines moved, the singer did not
                     if Date().timeIntervalSince(touched) >= 4 { page.scrollTo(max(lyricLineAt(rows, model.lyrics.time), 0), anchor: .center) }
                 }
-                .onChange(of: current) {
+                .onChange(of: shown) {
                     if Date().timeIntervalSince(touched) < 4 { return } // someone reading ahead is left alone
-                    if still || !gliding { page.scrollTo(max(current, 0), anchor: .center) } else { withAnimation(.easeInOut(duration: 0.35)) { page.scrollTo(max(current, 0), anchor: .center) } }
+                    if still || !gliding { page.scrollTo(shown, anchor: .center) } else { withAnimation(.timingCurve(0.33, 1, 0.68, 1, duration: 0.6)) { page.scrollTo(shown, anchor: .center) } }
                 }
             }
             .overlay { if style.sparks, !still { Sparks(tip: tip) } }
@@ -216,8 +224,10 @@ private struct TimedWords: View {
             gliding = false
             let from = Date.now
             while !Task.isCancelled {
-                let now = lyricLineAt(rows, model.lyrics.time)
-                if now != current { tip.spot = nil; current = now }
+                let time = model.lyrics.time, now = lyricLineAt(rows, time), ahead = max(lyricLineAt(rows, time + 0.3), 0), over = lyricRests(rows, now, time)
+                if now != current { tip.spot = nil; tip.line = now; current = now }
+                if over != rests { rests = over }
+                if ahead != shown { shown = ahead }
                 if !gliding, Date.now.timeIntervalSince(from) > 0.3 { gliding = true }
                 try? await Task.sleep(for: .milliseconds(30))
             }
@@ -226,14 +236,18 @@ private struct TimedWords: View {
 
     @ViewBuilder private func words(_ row: LyricRow, _ i: Int, shimmer: Bool) -> some View {
         let text = Text(row.main).font(.system(size: size, weight: .bold)).multilineTextAlignment(.leading)
-        if i == current {
-            TimelineView(.animation(minimumInterval: 1 / 60, paused: !model.playing)) { frame in
-                text.foregroundStyle(look.text).textRenderer(Light(letters: lyricLetters(row, model.lyrics.time), of: row.main.utf16.count, bright: look.accent, glint: shimmer ? look.text : nil, phase: frame.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6, tip: tip))
-            }.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("words")) } action: { tip.row = $0 }
-        } else { text.foregroundStyle(look.dim) }
+        let lit = i == current && !rests, near = lit || i == current + 1
+        ZStack(alignment: .topLeading) {
+            text.foregroundStyle(near ? look.muted : look.dim).animation(still ? nil : .easeOut(duration: 0.5), value: near)
+            // the light is there at once and fades when the line is over
+            if lit { TimelineView(.animation(minimumInterval: 1 / 60, paused: !model.playing)) { frame in
+                text.foregroundStyle(look.text).textRenderer(Light(letters: lyricLetters(row, model.lyrics.time), of: row.main.utf16.count, bright: look.accent, glint: shimmer ? look.text : nil, phase: frame.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6, line: i, tip: tip))
+            }.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("words")) } action: { if tip.line == i { tip.row = $0 } }
+            .accessibilityHidden(true).transition(.asymmetric(insertion: .identity, removal: .opacity)) }
+        }.animation(still ? nil : .easeOut(duration: 0.5), value: lit)
     }
     @ViewBuilder private func adlibs(_ row: LyricRow, _ i: Int) -> some View {
-        if i == current { TimelineView(.periodic(from: .now, by: 0.05)) { _ in adlibText(row, until: model.lyrics.time) } } else { adlibText(row, until: i < current ? .infinity : -.infinity) }
+        if i == current, !rests { TimelineView(.periodic(from: .now, by: 0.05)) { _ in adlibText(row, until: model.lyrics.time) } } else { adlibText(row, until: i < current ? .infinity : -.infinity) }
     }
     private func adlibText(_ row: LyricRow, until time: Double) -> some View {
         var line = AttributedString()
@@ -247,16 +261,15 @@ private struct TimedWords: View {
 }
 
 private struct Light: TextRenderer {
-    let letters: Double, of: Int, bright: Color, glint: Color?, phase: Double, tip: Tip
+    let letters: Double, of: Int, bright: Color, glint: Color?, phase: Double, line: Int, tip: Tip
+    /** How much larger the line being sung is. */
+    static let grown: CGFloat = 1.08
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         let glyphs = layout.flatMap { line in line.flatMap { $0 } }
         guard let zero = glyphs.first?.characterIndices.first else { return }
         let whole = layout.reduce(CGRect.null) { $0.union($1.typographicBounds.rect) }
         var spot: CGPoint?
         for line in layout {
-            var dim = context
-            dim.opacity = 0.4
-            dim.draw(line)
             // how far the light has come on this line
             var x = line.typographicBounds.rect.minX
             for run in line { for glyph in run {
@@ -275,7 +288,7 @@ private struct Light: TextRenderer {
                 lit.fill(Path(area.insetBy(dx: -8, dy: -8)), with: glint.map { .linearGradient(Gradient(colors: [bright, $0, bright]), startPoint: CGPoint(x: slide - wide / 2, y: 0), endPoint: CGPoint(x: slide + wide / 2, y: wide / 4)) } ?? .color(bright))
             }
         }
-        tip.spot = letters > 0 && letters < Double(of) ? spot : nil
+        if tip.line == self.line { tip.spot = letters > 0 && letters < Double(of) ? spot : nil }
     }
 }
 
@@ -286,7 +299,7 @@ private struct Sparks: View {
             Canvas { context, page in
                 let now = frame.date.timeIntervalSinceReferenceDate
                 if let spot = tip.spot, now - (tip.sparks.last?.born ?? 0) > 0.05 {
-                    tip.sparks.append(Spark(x: tip.row.minX + spot.x, y: tip.row.minY + spot.y, size: .random(in: 0.9...1.8), vx: .random(in: -36...24), vy: .random(in: -100 ... -50), born: now))
+                    tip.sparks.append(Spark(x: tip.row.minX + spot.x * Light.grown, y: tip.row.minY + spot.y * Light.grown, size: .random(in: 0.9...1.8), vx: .random(in: -36...24), vy: .random(in: -100 ... -50), born: now))
                 }
                 tip.sparks.removeAll { spark in
                     let age = now - spark.born, y = spark.y + spark.vy * age + 260 * age * age

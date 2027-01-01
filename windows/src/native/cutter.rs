@@ -3,9 +3,9 @@
 //! Playlist of LYNX SHARE (https://github.com/Ka1-S/LYNX-SHARE). SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::{app::App, cut::*, screens::Screen, ui::{Rect, Ui, id, rect}};
-use crate::{net::hexed, paint::{Ink, ty}, rules::{path::Step, song::Song}, sound::{Preview, Raw}, site::sha256, store::now_ms};
+use crate::{cache::{Kind, ORIGIN, classify}, net::hexed, paint::{Ink, ty}, rules::{path::Step, song::Song}, sound::{Preview, Raw}, site::sha256, store::now_ms};
 use serde_json::{Value, json};
-use std::{fs, io::BufWriter, path::PathBuf, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, fs, io::BufWriter, path::PathBuf, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use tao::{keyboard::{Key, KeyCode, ModifiersState}, window::CursorIcon};
 
 const LOOK: &str = "trackerEditorLook";
@@ -17,8 +17,16 @@ const SOFT: Ink = Ink(0xB6BAC0, 1.0);
 const DARK: Ink = Ink(0x101113, 1.0);
 const fn white(part: f32) -> Ink { Ink(0xFFFFFF, part) }
 
-/// A song someone edited.
-pub struct Edit { key: String, link: String, pub parts: Vec<Kept>, pub length: f64, file: String, pub bytes: u64 }
+/// A song someone edited. `changed` is when it was made here, in thousandths of a second; 0 once the account has it, and None for one from before edits followed an account.
+pub struct Edit { key: String, link: String, pub parts: Vec<Kept>, pub length: f64, file: String, pub bytes: u64, changed: Option<u64> }
+/// What the account holds for a song. Without parts the whole song plays again.
+#[derive(Clone)]
+struct Theirs { key: String, link: String, parts: Option<Vec<Kept>> }
+/// Edited songs follow an account: only the parts, never the sound. Every device cuts its own. The same rules as the site's edits.js.
+#[derive(Default)]
+pub struct EditSync { wanted: Vec<Theirs>, failed: HashSet<String>, busy: bool, again: bool, making: bool, asked: Option<Instant> }
+/// The edits that were taken away here and the account doesn't know of yet: the song's address and when.
+type Gone = HashMap<String, (String, u64)>;
 
 /// What was found out about the song when it was opened.
 struct Opened { raw: Arc<Raw>, peaks: Vec<f32>, hits: Vec<f32>, beat: Option<Beat> }
@@ -55,7 +63,7 @@ impl App {
         let dir = self.dir.join("edits");
         let saved: Vec<Value> = fs::read_to_string(dir.join("list.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let text = |raw: &Value, key: &str| raw[key].as_str().unwrap_or_default().to_string();
-        self.edits = saved.iter().map(|raw| Edit { key: text(raw, "key"), link: text(raw, "link"), parts: raw["parts"].as_array().into_iter().flatten().map(Kept::read).collect(), length: raw["length"].as_f64().unwrap_or(0.0), file: text(raw, "file"), bytes: raw["bytes"].as_u64().unwrap_or(0) })
+        self.edits = saved.iter().map(|raw| Edit { key: text(raw, "key"), link: text(raw, "link"), parts: raw["parts"].as_array().into_iter().flatten().map(Kept::read).collect(), length: raw["length"].as_f64().unwrap_or(0.0), file: text(raw, "file"), bytes: raw["bytes"].as_u64().unwrap_or(0), changed: raw["changed"].as_u64() })
             .filter(|e| !e.parts.is_empty() && !e.file.is_empty() && dir.join(&e.file).exists()).collect();
         self.show_edits();
         let songs = self.songs.clone();
@@ -67,47 +75,147 @@ impl App {
         for edit in self.edits.iter_mut().filter(|e| e.link.is_empty()) {
             if let Some(link) = songs.iter().find(|s| s.key == edit.key).and_then(|s| App::file(s)) { (edit.link, found) = (link, true); }
         }
-        if found { self.show_edits(); }
+        if found { self.show_edits(); self.sync_edits(); }
     }
     fn show_edits(&self) { let dir = self.dir.join("edits"); self.sound.keep_edits(self.edits.iter().map(|e| (e.link.clone(), dir.join(&e.file))).collect()); }
     pub fn can_edit(&self, song: &Song) -> bool { self.rules.playable(song) && song.link.starts_with('/') && App::file(song).is_some() }
     pub fn is_edited(&self, song: &Song) -> bool { self.edits.iter().any(|e| e.key == song.key) }
     /// The edit that is being heard.
-    fn heard(&self) -> Option<&Edit> { let link = App::file(self.current.as_ref()?)?; self.edits.iter().find(|e| e.link == link) }
+    fn heard(&self) -> Option<&Edit> { let link = App::file(self.current.as_ref()?)?; self.edits.iter().rfind(|e| e.link == link) }
     /// A moment of what plays, in the untouched file, and the other way round.
     pub fn in_file(&self, at: f64) -> f64 { self.heard().map_or(at, |e| to_file(&e.parts, at)) }
     pub fn from_file(&self, at: f64) -> f64 { self.heard().map_or(at, |e| to_edited(&e.parts, at)) }
     /// How long the untouched file is.
     pub fn file_seconds(&self) -> f64 { self.heard().map_or(self.seconds, |e| e.length) }
+    /// Writes the list down. False, and nothing has changed, when that failed.
+    fn write_edits(&mut self, edits: Vec<Edit>) -> Result<(), Vec<Edit>> {
+        let dir = self.dir.join("edits");
+        let list = json!(edits.iter().map(|e| json!({ "key": e.key, "link": e.link, "parts": e.parts.iter().map(Kept::raw).collect::<Vec<_>>(), "length": e.length, "file": e.file, "bytes": e.bytes, "changed": e.changed })).collect::<Vec<_>>()).to_string();
+        let half = dir.join("list.part");
+        if fs::create_dir_all(&dir).and_then(|()| fs::write(&half, list)).and_then(|()| fs::rename(&half, dir.join("list.json"))).is_err() { return Err(edits); }
+        self.edits = edits;
+        self.show_edits();
+        Ok(())
+    }
+    /// Puts `made` in the place of the edits that `out` picks, and throws their sound away.
+    fn swap_edits(&mut self, out: impl Fn(&Edit) -> bool, made: Option<Edit>) -> Option<Vec<Edit>> {
+        let (old, mut rest): (Vec<Edit>, Vec<Edit>) = std::mem::take(&mut self.edits).into_iter().partition(out);
+        let new = made.as_ref().map(|e| e.file.clone());
+        rest.extend(made);
+        if let Err(mut rest) = self.write_edits(rest) {
+            rest.retain(|e| Some(&e.file) != new.as_ref());
+            rest.extend(old);
+            self.edits = rest;
+            return None;
+        }
+        Some(old)
+    }
     /// Takes in a finished edit, or forgets the one there was.
     fn keep_edit(&mut self, song: &Arc<Song>, made: Option<(Vec<Kept>, f64, String, u64)>, resume: bool) -> bool {
         let Some(link) = App::file(song) else { return false };
-        let dir = self.dir.join("edits");
         let playing = self.current.as_ref().is_some_and(|s| App::file(s).as_ref() == Some(&link));
         let at = if playing { self.in_file(self.sound.position()) } else { 0.0 };
-        let list = |edits: &[Edit]| json!(edits.iter().map(|e| json!({ "key": e.key, "link": e.link, "parts": e.parts.iter().map(Kept::raw).collect::<Vec<_>>(), "length": e.length, "file": e.file, "bytes": e.bytes })).collect::<Vec<_>>()).to_string();
-        let (old, mut rest): (Vec<Edit>, Vec<Edit>) = std::mem::take(&mut self.edits).into_iter().partition(|e| e.link == link);
-        let edited = made.is_some();
-        if let Some((parts, length, file, bytes)) = made { rest.push(Edit { key: song.key.clone(), link: link.clone(), parts, length, file, bytes }); }
-        let half = dir.join("list.part");
-        if fs::create_dir_all(&dir).and_then(|()| fs::write(&half, list(&rest))).and_then(|()| fs::rename(&half, dir.join("list.json"))).is_err() {
-            rest.retain(|e| e.link != link);
-            rest.extend(old);
-            self.edits = rest;
-            return false;
-        }
-        self.edits = rest;
-        self.show_edits();
+        let (edited, now) = (made.is_some(), now_ms());
+        let made = made.map(|(parts, length, file, bytes)| Edit { key: song.key.clone(), link: link.clone(), parts, length, file, bytes, changed: Some(now) });
+        // the same file can be in two lists, and only the whole file plays when it is edited in neither
+        let Some(old) = self.swap_edits(|e| e.key == song.key || !edited && e.link == link, made) else { return false };
+        // other devices have to hear that an edit is gone
+        let mut gone = self.gone_edits();
+        gone.remove(&song.key);
+        if !edited && self.store.get("app.editsAccount").is_some() { gone.extend(old.iter().filter(|e| !e.link.is_empty()).map(|e| (e.key.clone(), (e.link.clone(), now)))); }
+        self.keep_gone(&gone);
         if playing {
             let start = self.from_file(at);
             let start = if self.heard().is_some_and(|e| start >= length_of(&e.parts) - 1.0) { 0.0 } else { start };
             self.sound.play(&link, start);
             if !resume { self.sound.pause(); }
         }
-        for e in old { let _ = fs::remove_file(dir.join(&e.file)); }
-        self.say(if edited { "Edited. It plays like this on this PC" } else { "The whole song plays again" });
+        self.throw_away(&old);
+        self.say(if !edited { "The whole song plays again" } else if self.username.is_some() { "Edited. It plays like this on all your devices" } else { "Edited. It plays like this on this PC" });
+        self.sync_edits();
         true
     }
+
+    // ---- the account ----
+
+    fn gone_edits(&self) -> Gone {
+        let saved: Value = self.store.get("app.editsGone").and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+        saved.as_object().into_iter().flatten().filter_map(|(key, one)| Some((key.clone(), (one["link"].as_str()?.into(), one["changed"].as_u64()?)))).collect()
+    }
+    fn keep_gone(&mut self, gone: &Gone) {
+        let text = json!(gone.iter().map(|(key, (link, changed))| (key.clone(), json!({ "link": link, "changed": changed }))).collect::<serde_json::Map<_, _>>()).to_string();
+        self.store.set("app.editsGone", (!gone.is_empty()).then_some(text));
+    }
+    /// When the window comes to the front: another device may have been used in the meantime.
+    pub fn look_for_edits(&mut self) { if self.edit_sync.asked.is_none_or(|at| at.elapsed() > Duration::from_secs(30)) { self.try_edits_again(); } }
+    /// What failed without a connection is tried again.
+    pub fn try_edits_again(&mut self) { self.edit_sync.failed.clear(); self.sync_edits(); }
+    /// Tells the account what changed here and hears what changed elsewhere.
+    pub fn sync_edits(&mut self) {
+        let Some(who) = self.store.get("app.account").filter(|_| self.username.is_some()).map(String::from) else { self.edit_sync.wanted.clear(); return };
+        if std::mem::replace(&mut self.edit_sync.busy, true) { self.edit_sync.again = true; return; }
+        self.edit_sync.asked = Some(Instant::now());
+        let first = self.store.get("app.editsAccount") != Some(&who); // all of this PC's edits are new to this account
+        if first { self.keep_gone(&Gone::new()); }
+        let (gone, now) = (self.gone_edits(), now_ms());
+        let mine: Vec<&Edit> = self.edits.iter().filter(|e| !e.link.is_empty() && (first || e.changed != Some(0))).collect();
+        let sent: HashMap<String, String> = mine.iter().map(|e| (e.key.clone(), e.file.clone())).collect();
+        let edits: Vec<Value> = mine.iter().map(|e| json!({ "key": e.key, "link": e.link, "parts": e.parts.iter().map(Kept::raw).collect::<Vec<_>>(), "length": e.length, "age": e.changed.filter(|at| *at > 0).map(|at| now.saturating_sub(at)) }))
+            .chain(gone.iter().map(|(key, (link, at))| json!({ "key": key, "link": link, "parts": null, "age": now.saturating_sub(*at) }))).collect();
+        let web = self.web.clone();
+        self.away(move || web.post("/api/me/edits", json!({ "edits": edits })), move |app, reply| {
+            app.edit_sync.busy = false;
+            // without the list nothing counts as sent
+            if let (true, Some(all), true) = (reply.ok(), reply.json["edits"].as_array(), app.username.is_some() && app.store.get("app.account") == Some(&who)) {
+                app.store.put("app.editsAccount", &who);
+                let theirs: Vec<Theirs> = all.iter().filter_map(|raw| {
+                    let parts: Option<Vec<Kept>> = raw["parts"].as_array().map(|all| all.iter().map(Kept::read).collect());
+                    if parts.as_ref().is_some_and(|all| all.is_empty() || all.iter().any(|p| p.a < 0.0 || p.b <= p.a)) || parts.is_none() && !raw["parts"].is_null() { return None; }
+                    let link = classify(&format!("{ORIGIN}{}", raw["link"].as_str()?)).filter(|f| f.0 == Kind::Audio)?.1;
+                    Some(Theirs { key: raw["key"].as_str()?.into(), link, parts })
+                }).collect();
+                // what was changed here since then, or not taken by the site, is sent next time
+                let taken: HashSet<&str> = theirs.iter().map(|t| t.key.as_str()).collect();
+                let mut edits = std::mem::take(&mut app.edits);
+                for e in &mut edits { if taken.contains(e.key.as_str()) && sent.get(&e.key) == Some(&e.file) { e.changed = Some(0); } }
+                if let Err(edits) = app.write_edits(edits) { app.edits = edits; }
+                let mut left = app.gone_edits();
+                left.retain(|key, one| !taken.contains(key.as_str()) || gone.get(key) != Some(one));
+                app.keep_gone(&left);
+                app.edit_sync.wanted = theirs;
+            }
+            if std::mem::take(&mut app.edit_sync.again) { app.sync_edits(); } else { app.make_edits(); }
+        });
+    }
+    /// Does what other devices changed, one at a time, and never the song that is on: it goes on as it started.
+    pub fn make_edits(&mut self) {
+        while !self.edit_sync.making {
+            let gone = self.gone_edits();
+            let Some(one) = self.edit_sync.wanted.iter().find(|one| !self.edit_sync.failed.contains(&one.key) && self.edit_is_new(one, &gone)).cloned() else { return };
+            let Some(parts) = one.parts.clone() else {
+                match self.swap_edits(|e| e.key == one.key, None) { Some(old) => self.throw_away(&old), None => { self.edit_sync.failed.insert(one.key); } }
+                continue;
+            };
+            self.edit_sync.making = true;
+            let name = format!("{}-{}.wav", &hexed(&sha256(one.key.as_bytes()))[..32], now_ms());
+            let (whole, to) = (self.sound.whole(&one.link), self.dir.join("edits").join(&name));
+            let kept = parts.clone();
+            self.away(move || { let raw = whole()?; let length = raw.frames() as f64 / f64::from(raw.rate); save(&raw, &kept, length, &to).ok().map(|bytes| (length, bytes)) }, move |app, done| {
+                app.edit_sync.making = false;
+                let file = app.dir.join("edits").join(&name);
+                // it may have started, or been changed here, in the meantime
+                let wanted = app.edit_is_new(&one, &app.gone_edits());
+                let old = done.filter(|_| wanted).and_then(|(length, bytes)| app.swap_edits(|e| e.key == one.key, Some(Edit { key: one.key.clone(), link: one.link.clone(), parts, length, file: name, bytes, changed: Some(0) })));
+                match old { Some(old) => app.throw_away(&old), None => { let _ = fs::remove_file(file); if wanted { app.edit_sync.failed.insert(one.key); } } }
+                app.make_edits();
+            });
+        }
+    }
+    fn edit_is_new(&self, one: &Theirs, gone: &Gone) -> bool {
+        let on = self.current.as_ref().is_some_and(|s| s.key == one.key || App::file(s).as_ref() == Some(&one.link));
+        !on && is_new(one.parts.as_deref(), self.edits.iter().find(|e| e.key == one.key).map(|e| (&e.parts[..], e.changed)), gone.contains_key(&one.key))
+    }
+    fn throw_away(&self, old: &[Edit]) { for e in old { let _ = fs::remove_file(self.dir.join("edits").join(&e.file)); } }
 }
 
 fn open(whole: impl FnOnce() -> Option<Raw>) -> Option<Opened> {
@@ -467,7 +575,7 @@ impl Screen {
             let opened = open(whole).ok_or_else(|| if online { "This song couldn't be opened for editing" } else { "Connect to the internet to edit this song, or download it first" }.to_string());
             *to.lock().unwrap() = Some(opened);
         }, |_, ()| {});
-        let saved = self.app.edits.iter().find(|e| e.link == link).map(|e| e.parts.clone()).unwrap_or_default();
+        let saved = self.app.edits.iter().rfind(|e| e.link == link).map(|e| e.parts.clone()).unwrap_or_default();
         self.cutter = Some(Cutter {
             title: self.app.heading(song), song: song.clone(), lynx: self.app.store.get(LOOK) != Some("lab"), resume, got, open: None, length: 0.0, saved, first: vec![], parts: vec![], chosen: 0, mode: Mode::Select, grid: Grid::new(vec![], None, 0.0),
             past: vec![], future: vec![], head: 0.0, from: 0.0, zoom: 0.0, wide: 0.0, high: 0.0, tools_at: 0.0, act: Act::None, down: false, hint: String::new(), wait: "Opening the song".into(), saving: false, asking: false, fades: false, fading: None, playing: None, gone: false,

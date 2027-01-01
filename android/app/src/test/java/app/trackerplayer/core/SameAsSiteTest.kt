@@ -22,6 +22,21 @@ class SameAsSiteTest {
         assertEquals(listOf(8.0, 31.0, 6.0, 11.0), listOf(two.toFile(8.0), two.toFile(11.0), two.fromFile(21.0), two.fromFile(31.0))); assertEquals(listOf(20.0, 22.0, 15.0), listOf(edit.plays, moved.plays, two.plays))
         assertEquals(null, SongEdit.of("""{"parts":null,"length":50}""")); assertEquals(null, SongEdit.of("nonsense"))
     }
+    @Test fun editsFollowAnAccount() {
+        fun edit(fade: Int) = SongEdit.of("""{"parts":[{"a":1,"b":9.123456789,"in":$fade,"track":1}],"length":50}""")!!
+        val mine = mapOf("old" to EditSync.Mine("/stream/a", edit(0), null), "sent" to EditSync.Mine("/stream/b", edit(0), 0), "new" to EditSync.Mine("/stream/c", edit(0), 90), "lost" to EditSync.Mine("", edit(0), null))
+        val gone = mapOf("gone" to EditSync.Gone("/stream/d", 95))
+        fun sent(first: Boolean) = EditSync.outgoing(mine, gone, first, 100).associate { it.jsonObject.getValue("key").jsonPrimitive.content to it.jsonObject }
+        assertEquals(setOf("old", "new", "gone"), sent(false).keys); assertEquals(setOf("old", "sent", "new", "gone"), sent(true).keys)
+        assertEquals(JsonPrimitive(10L), sent(false)["new"]!!["age"]); assertEquals(JsonNull, sent(false)["old"]!!["age"]); assertEquals(JsonNull, sent(false)["gone"]!!["parts"])
+        // what goes out comes back the same
+        val back = EditSync.answer(Json.parseToJsonElement(buildJsonObject { put("edits", EditSync.outgoing(mine, gone, true, 100)) }.toString()).jsonObject)!!
+        assertEquals(4, back.size); assertEquals(true, back.first { it.key == "new" }.edit!!.soundsLike(edit(0))); assertEquals(null, back.first { it.key == "gone" }.edit)
+        assertEquals(null, EditSync.answer(buildJsonObject { put("ok", true) }))
+        fun isNew(edit: SongEdit?, mine: EditSync.Mine?, gone: EditSync.Gone? = null) = EditSync.isNew(EditSync.Theirs("k", "/stream/a", edit), mine, gone)
+        assertEquals(listOf(true, false, true, false), listOf(isNew(edit(0), null), isNew(edit(0), mine["sent"]), isNew(edit(3), mine["sent"]), isNew(edit(3), mine["new"])))
+        assertEquals(listOf(true, false, false), listOf(isNew(null, mine["sent"]), isNew(null, null), isNew(edit(0), null, gone["gone"])))
+    }
     @Test fun savedFilesAreNamedLikeTheTitle() {
         val song = Song(buildJsonObject { put("name", "⭐ Luh geëky [V2]\n(feat. Yeat) (prod. Sserotonin & flansie)"); put("era", "x") })
         val rules = TitleRules()

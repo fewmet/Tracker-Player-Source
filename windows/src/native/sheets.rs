@@ -538,10 +538,10 @@ impl Screen {
         let mut to = None;
         let note = match (&who, mode) {
             (Some(_), Mode::Password) => "Changing your password logs you out everywhere else.".into(),
-            (Some(_), Mode::Delete) => "This deletes your account, synced playlists, your saved design and leaderboard spots for good. Playlists and the design already on this PC stay here.".into(),
-            (Some(who), _) => format!("Logged in as {who}. Your playlists, settings and design follow you to any device you log in on. The songs you play are counted for the leaderboards and your yearly Wrapped."),
+            (Some(_), Mode::Delete) => "This deletes your account, synced playlists, your saved design, synced edited songs and leaderboard spots for good. Playlists, edited songs and the design already on this PC stay here.".into(),
+            (Some(who), _) => format!("Logged in as {who}. Your playlists, settings, design and edited songs follow you to any device you log in on. The songs you play are counted for the leaderboards and your yearly Wrapped."),
             (None, Mode::New) => "Pick a username. It shows on the leaderboards. No email needed.".into(),
-            (None, _) => "Log in to get your playlists, settings and design on this device.".into(),
+            (None, _) => "Log in to get your playlists, settings, design and edited songs on this device.".into(),
         };
         if who.is_none() {
             for (n, (name, one)) in [("Log in", Mode::Login), ("Create account", Mode::New)].into_iter().enumerate() {

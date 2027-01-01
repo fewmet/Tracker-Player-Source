@@ -8,7 +8,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -192,6 +197,9 @@ private class Spark(val x: Float, val y: Float, val born: Long, val size: Float,
     val time = remember { mutableDoubleStateOf(model.lyrics.time) }
     val frame = remember { mutableLongStateOf(0L) }
     val current by remember { derivedStateOf { lyricLineAt(rows, time.doubleValue) } }
+    // the page sets off a moment before the line does, so the line is in place when it starts
+    val shown by remember { derivedStateOf { lyricLineAt(rows, time.doubleValue + .3).coerceAtLeast(0) } }
+    val rests by remember { derivedStateOf { lyricRests(rows, current, time.doubleValue) } }
     val sparks = remember { mutableListOf<Spark>() }
     val tip = remember { mutableStateOf<Offset?>(null) }
     var page by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -201,28 +209,31 @@ private class Spark(val x: Float, val y: Float, val born: Long, val size: Float,
     val dragged by list.interactionSource.collectIsDraggedAsState()
     var touched by remember { mutableLongStateOf(0L) }
     LaunchedEffect(dragged) { if (dragged || gliding) touched = System.currentTimeMillis() }
-    LaunchedEffect(current) {
+    LaunchedEffect(shown) {
         if (dragged || System.currentTimeMillis() - touched < 4000) return@LaunchedEffect
         if (!gliding) snapshotFlow { list.layoutInfo.visibleItemsInfo.size }.first { it > 0 }
         val height = list.layoutInfo.viewportSize.height
-        val tall = list.layoutInfo.visibleItemsInfo.find { it.index == current }?.size ?: 0
-        val offset = -(height - tall) / 2
-        if (still || !gliding) { list.scrollToItem(current.coerceAtLeast(0), offset); gliding = true } else list.animateScrollToItem(current.coerceAtLeast(0), offset)
+        val line = list.layoutInfo.visibleItemsInfo.find { it.index == shown }
+        val offset = -(height - (line?.size ?: 0)) / 2
+        if (still || !gliding) { list.scrollToItem(shown, offset); gliding = true }
+        else if (line == null) list.animateScrollToItem(shown, offset)
+        else list.animateScrollBy((line.offset + offset).toFloat(), tween(600, easing = CubicBezierEasing(.33f, 1f, .68f, 1f)))
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { page = it }) {
         LazyColumn(Modifier.fillMaxSize().testTag("words"), list, PaddingValues(20.dp, 12.dp, 20.dp, maxHeight / 2)) {
             itemsIndexed(rows) { i, row ->
                 val now = i == current
-                val done = i < current
-                Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Skip to this line") { touched = 0; model.lyrics.skipTo(row) }.padding(vertical = 8.dp).semantics { selected = now }) {
-                    if (row.main.isNotEmpty()) LyricWords(row, now, done, size, style.shimmer && !still, time, frame, { page }, tip)
+                val lit = now && !rests
+                val grown by animateFloatAsState(if (lit) 1.08f else 1f, if (still) snap() else tween(500, easing = CubicBezierEasing(.2f, .8f, .2f, 1f)), label = "line")
+                Column(Modifier.fillMaxWidth().graphicsLayer { scaleX = grown; scaleY = grown; transformOrigin = TransformOrigin(0f, .5f) }.clickable(onClickLabel = "Skip to this line") { touched = 0; model.lyrics.skipTo(row) }.padding(vertical = 8.dp).semantics { selected = now }) {
+                    if (row.main.isNotEmpty()) LyricWords(row, lit, i == current + 1, still, size, style.shimmer && !still, time, frame, { page }, tip)
                     if (row.adlibs.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(androidx.compose.ui.text.buildAnnotatedString {
                             row.adlibs.forEachIndexed { n, adlib ->
-                                val lit by remember(row, now, done) { derivedStateOf { now && adlib.t <= time.doubleValue } }
+                                val said by remember(row, lit) { derivedStateOf { lit && adlib.t <= time.doubleValue } }
                                 if (n > 0) append(" ")
-                                pushStyle(androidx.compose.ui.text.SpanStyle(color = if (lit) look.accent else look.dim, fontWeight = FontWeight.Medium)); append(adlib.text); pop()
+                                pushStyle(androidx.compose.ui.text.SpanStyle(color = if (said) look.accent else look.dim, fontWeight = FontWeight.Medium)); append(adlib.text); pop()
                             }
                         }, fontSize = (size * .66f).sp, lineHeight = (size * .9f).sp)
                     }
@@ -244,16 +255,19 @@ private class Spark(val x: Float, val y: Float, val born: Long, val size: Float,
     }
 }
 
-@Composable private fun LyricWords(row: LyricRow, now: Boolean, done: Boolean, size: Int, shimmer: Boolean, time: State<Double>, frame: State<Long>, page: () -> LayoutCoordinates?, tip: MutableState<Offset?>) {
+@Composable private fun LyricWords(row: LyricRow, lit: Boolean, next: Boolean, still: Boolean, size: Int, shimmer: Boolean, time: State<Double>, frame: State<Long>, page: () -> LayoutCoordinates?, tip: MutableState<Offset?>) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var place by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val bright = look.accent
     val glint = look.text
-    if (now) DisposableEffect(row) { onDispose { tip.value = null } }
-    Text(row.main, Modifier.onGloballyPositioned { place = it }.drawWithContent {
+    // the light is there at once and fades when the line is over
+    val glow by animateFloatAsState(if (lit) 1f else 0f, if (lit || still) snap() else tween(500, easing = LinearOutSlowInEasing), label = "light")
+    val rest by animateColorAsState(if (lit || next) look.muted else look.dim, if (still) snap() else tween(500, easing = LinearOutSlowInEasing), label = "words")
+    if (lit) DisposableEffect(row) { onDispose { tip.value = null } }
+    Text(row.main, Modifier.fillMaxWidth(.92f).onGloballyPositioned { place = it }.drawWithContent {
         drawContent()
         val text = layout ?: return@drawWithContent
-        if (!now) return@drawWithContent
+        if (glow == 0f) return@drawWithContent
         val letters = lyricLetters(row, time.value).toFloat().coerceIn(0f, row.main.length.toFloat())
         val whole = letters.toInt()
         val line = text.getLineForOffset(whole.coerceAtMost((row.main.length - 1).coerceAtLeast(0)))
@@ -265,11 +279,11 @@ private class Spark(val x: Float, val y: Float, val born: Long, val size: Float,
             val slide = (frame.value % 1600) / 1600f * (this.size.width + wide * 2) - wide
             Brush.linearGradient(0f to bright, .5f to glint, 1f to bright, start = Offset(slide - wide / 2, 0f), end = Offset(slide + wide / 2, wide / 4))
         }
-        if (line > 0) clipRect(bottom = text.getLineTop(line)) { drawText(text, brush) }
-        clipRect(top = text.getLineTop(line), right = x, bottom = text.getLineBottom(line)) { drawText(text, brush) }
+        if (line > 0) clipRect(bottom = text.getLineTop(line)) { drawText(text, brush, alpha = glow) }
+        clipRect(top = text.getLineTop(line), right = x, bottom = text.getLineBottom(line)) { drawText(text, brush, alpha = glow) }
         val spot = if (letters < row.main.length && letters > 0) page()?.takeIf { it.isAttached }?.let { p -> place?.takeIf { it.isAttached }?.let { p.localPositionOf(it, Offset(x, text.getLineTop(line) + size * .2f * density)) } } else null
-        if (tip.value != spot) tip.value = spot
-    }, color = look.dim, fontSize = size.sp, lineHeight = (size * 1.28f).sp, fontWeight = FontWeight.Bold, onTextLayout = { layout = it })
+        if (lit && tip.value != spot) tip.value = spot
+    }, color = rest, fontSize = size.sp, lineHeight = (size * 1.28f).sp, fontWeight = FontWeight.Bold, onTextLayout = { layout = it })
 }
 
 /** Drag by the handle to change the order; screen readers get "Move up" and "Move down" instead. */

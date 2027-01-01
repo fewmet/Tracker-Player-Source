@@ -308,7 +308,7 @@
 
     if (account.username) {
       body.innerHTML = `
-        <p class="acctText">Logged in as <b>${esc(account.username)}</b>. Your playlists, settings and design follow you to any device you log in on. The songs you play are counted for the leaderboards and your yearly Wrapped.</p>
+        <p class="acctText">Logged in as <b>${esc(account.username)}</b>. Your playlists, settings, design and edited songs follow you to any device you log in on. The songs you play are counted for the leaderboards and your yearly Wrapped.</p>
         ${message ? `<p class="acctMsg">${esc(message)}</p>` : ""}
         <div class="acctStack">
           <button class="acctSecondary" type="button" data-act="password">Change password</button>
@@ -329,7 +329,7 @@
       </div>
       <p class="acctText">${creating
         ? "Pick a username - it shows on the leaderboards. No email needed."
-        : "Log in to get your playlists, settings and design on this device."}</p>
+        : "Log in to get your playlists, settings, design and edited songs on this device."}</p>
       <form class="acctForm" autocomplete="on">
         <input class="acctInput" name="username" autocomplete="username" autocapitalize="none" spellcheck="false"
                placeholder="Username" maxlength="20" required>
@@ -415,7 +415,7 @@
   function renderDeleteAccount() {
     const body = document.getElementById("accountBody");
     body.innerHTML = `
-      <p class="acctText">This deletes your account, synced playlists, design and leaderboard spots for good. Playlists already on this device stay here.</p>
+      <p class="acctText">This deletes your account, synced playlists, design, edited songs and leaderboard spots for good. Playlists and edited songs already on this device stay here.</p>
       <form class="acctForm">
         <input class="acctInput" name="password" type="password" autocomplete="current-password" placeholder="Password" required>
         <p class="acctError" id="acctError"></p>

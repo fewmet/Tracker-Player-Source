@@ -62,6 +62,22 @@ final class SameAsSiteTests: XCTestCase {
         XCTAssertEqual([8, 11].map(two.toFile), [8, 31]); XCTAssertEqual([21, 31].map(two.fromFile), [6, 11]); XCTAssertEqual([50 - 30, 22, 15], [edit.plays, moved.plays, two.plays])
         XCTAssertNil(SongEdit(#"{"parts":null,"length":50}"#)); XCTAssertNil(SongEdit("nonsense"))
     }
+    func testEditsFollowAnAccount() {
+        func edit(_ fade: Double) -> SongEdit { SongEdit("{\"parts\":[{\"a\":1,\"b\":9.123456789,\"in\":\(fade),\"track\":1}],\"length\":50}")! }
+        let mine: [String: EditSync.Mine] = ["old": .init(link: "/stream/a", edit: edit(0), changed: nil), "sent": .init(link: "/stream/b", edit: edit(0), changed: 0), "new": .init(link: "/stream/c", edit: edit(0), changed: 90), "lost": .init(link: "", edit: edit(0), changed: nil)]
+        let gone = ["gone": EditSync.Gone(link: "/stream/d", changed: 95)]
+        func sent(_ first: Bool) -> [String: JSON] { Dictionary(uniqueKeysWithValues: EditSync.outgoing(mine, gone, first: first, now: 100).map { ($0.text("key"), $0) }) }
+        XCTAssertEqual(Set(sent(false).keys), ["old", "new", "gone"]); XCTAssertEqual(Set(sent(true).keys), ["old", "sent", "new", "gone"])
+        XCTAssertEqual(sent(false)["new"]?["age"] as? Double, 10000); XCTAssertTrue(sent(false)["old"]?["age"] is NSNull); XCTAssertTrue(sent(false)["gone"]?["parts"] is NSNull)
+        // what goes out comes back the same
+        let back = EditSync.answer(parseJSON(jsonText(["edits": EditSync.outgoing(mine, gone, first: true, now: 100)] as JSON)) as! JSON)!
+        XCTAssertEqual(back.count, 4); XCTAssertTrue(back.first { $0.key == "new" }!.edit!.sounds(like: edit(0))); XCTAssertNil(back.first { $0.key == "gone" }!.edit)
+        XCTAssertNil(EditSync.answer(["ok": true]))
+        func theirs(_ edit: SongEdit?) -> EditSync.Theirs { .init(key: "k", link: "/stream/a", edit: edit) }
+        XCTAssertTrue(EditSync.isNew(theirs(edit(0)), nil, nil)); XCTAssertFalse(EditSync.isNew(theirs(edit(0)), mine["sent"], nil))
+        XCTAssertTrue(EditSync.isNew(theirs(edit(3)), mine["sent"], nil), "only a fade changed"); XCTAssertFalse(EditSync.isNew(theirs(edit(3)), mine["new"], nil))
+        XCTAssertTrue(EditSync.isNew(theirs(nil), mine["sent"], nil)); XCTAssertFalse(EditSync.isNew(theirs(nil), nil, nil)); XCTAssertFalse(EditSync.isNew(theirs(edit(0)), nil, gone["gone"]))
+    }
     func testSavedFilesAreNamedLikeTheTitle() {
         let song = Song(["name": "⭐ Luh geëky [V2]\n(feat. Yeat) (prod. Sserotonin & flansie)", "era": "x"])
         var rules = TitleRules()

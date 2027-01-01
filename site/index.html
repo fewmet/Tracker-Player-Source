@@ -2996,20 +2996,25 @@
       line-height: 1.3;
       color: var(--dim);
       overflow-wrap: anywhere;
-      transition: color 0.4s, transform 0.25s ease-out;
+      transition: color 0.5s ease-out, transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
     }
 
+    .lyricsLine.next { color: var(--muted); }
     @media (hover: hover) { .lyricsLine:not(.now):hover { color: var(--text); } }
     .lyricsLine.now { color: var(--green); transform: scale(1.08); }
 
     /* light sweeps over the words as they are sung: the lit part, a bright edge, then the part still to come */
     .lyricsWords { background-position: 85% 0; }
     .lyricsLine.now .lyricsWords {
-      background: linear-gradient(90deg, var(--green) 42%, #ffffff 47%, #ffffff 52%, var(--dim) 58%) 100% 0 / 240% 100% no-repeat;
+      background: linear-gradient(90deg, var(--green) 42%, #ffffff 47%, #ffffff 52%, var(--muted) 58%) 100% 0 / 240% 100% no-repeat;
       -webkit-background-clip: text;
       background-clip: text;
       -webkit-text-fill-color: transparent;
     }
+
+    /* the line is over and the next one is far off */
+    .lyricsLine.now.rests { color: var(--dim); transform: none; }
+    .lyricsLine.now.rests .lyricsWords { background-image: none; -webkit-text-fill-color: currentColor; }
 
     .lyricsLine { position: relative; }
     .lyricsTrace { position: fixed; z-index: 2; pointer-events: none; }
@@ -3017,7 +3022,7 @@
     /* ad-libs and producer tags get a small row under the line they belong to */
     .lyricsAdlibs { display: flex; flex-wrap: wrap; gap: 0 0.28em; font-size: max(14px, 0.66em); font-weight: 500; line-height: 1.2; color: var(--dim); }
     .lyricsAdlibs span { transition: color 0.2s; }
-    .lyricsLine.now .lyricsAdlibs .lit { color: var(--green); }
+    .lyricsLine.now:not(.rests) .lyricsAdlibs .lit { color: var(--green); }
 
     /* Settings > Lyrics: the text size, and the big cover beside the words */
     .lyricsLine { font-size: var(--lyricsSize, 21px); }
@@ -4734,6 +4739,7 @@ async function refreshSongs() {
   if (loadingFor !== artistKey) return;
 
   songs = loaded;
+  window.trackerEdits?.learn(loaded);
   songsLoading = false;
   if (statusTextEl.textContent.startsWith("Loading ")) hideToast();
 
@@ -9571,6 +9577,9 @@ function updateMediaPositionState() {
   if (!player || !duration) return;
 
   try {
+    // without this the lock screen counts on while the song is still loading
+    if (player.readyState < 3) { navigator.mediaSession.setPositionState(); return; }
+
     navigator.mediaSession.setPositionState({
       duration,
       playbackRate: player.playbackRate || 1,
@@ -11019,12 +11028,60 @@ function songFile(song) {
   return window.trackerSoundFor ? trackerSoundFor(link) : link;
 }
 
+/*
+  The song after this one is loaded whole while this one plays. A phone with its screen
+  locked puts the page to sleep soon after the sound stops, often before a song that
+  still has to come from the internet has started.
+*/
+const AHEAD_MAX_BYTES = 80 * 1024 * 1024;
+let ahead = null;         // { link, url, stop } of the next song; url once it is all here
+let playingAhead = "";    // the loaded file that is playing now
+
+function dropAhead() {
+  if (!ahead) return;
+  ahead.stop.abort();
+  if (ahead.url) URL.revokeObjectURL(ahead.url);
+  ahead = null;
+}
+
+function loadNextSongAhead() {
+  const player = document.getElementById("player");
+  const next = loopSong ? null : queue[0];
+  const here = next && (window.trackerEdits?.file(next) || window.trackerDownloads?.file(next));
+  const link = next && !here && isSongPlayable(next) && /^\/(?!\/)/.test(next.link || "") ? next.link : "";
+
+  if (ahead && ahead.link !== link) dropAhead();
+  if (!link || ahead || player.paused || !songHasStarted || player.currentTime < 5 || navigator.onLine === false) return;
+
+  // this song comes first. Not measured against its length alone: an iPhone can guess that wrong
+  if (getUsableDuration() - player.currentTime > 45 && bufferedEndOf(player) - player.currentTime < 30) return;
+
+  const mine = ahead = { link, url: "", stop: new AbortController() };
+  fetch(link, { signal: mine.stop.signal }).then(res => {
+    if (!res.ok || Number(res.headers.get("content-length")) > AHEAD_MAX_BYTES) { mine.stop.abort(); return null; }
+    return res.blob();
+  }).then(file => {
+    if (file && file.size && ahead === mine) mine.url = URL.createObjectURL(file);
+  }).catch(() => { /* then it is streamed, as any song */ });
+}
+
+// the file that was loaded ahead, if it is this song's. Used once: a retry streams the song
+function takeAhead(song) {
+  const file = ahead && ahead.link === song.link ? ahead.url : "";
+  if (file) ahead = null;
+  else dropAhead();
+  return file;
+}
+
 function loadAndPlayCurrentSong() {
   const player = document.getElementById("player");
+  const before = playingAhead;
 
   autoplayBlocked = false;
   resetStuckClock();
-  player.src = songFile(currentSong);
+  playingAhead = takeAhead(currentSong);
+  player.src = playingAhead ? (window.trackerSoundFor ? trackerSoundFor(playingAhead) : playingAhead) : songFile(currentSong);
+  if (before) URL.revokeObjectURL(before);
 
   player.play().catch(err => {
     // load failures arrive through the "error" event; this one needs the user
@@ -11157,6 +11214,8 @@ function watchForStuckPlayback() {
 
   const now = Date.now();
 
+  loadNextSongAhead();
+
   if (retryAt) {
     if (now >= retryAt && navigator.onLine !== false) {
       retryAt = 0;
@@ -11236,6 +11295,10 @@ try {
 
 ["stalled", "waiting", "suspend"].forEach(event => {
   document.getElementById("player").addEventListener(event, watchForStuckPlayback);
+});
+
+["playing", "waiting", "pause", "seeked", "durationchange", "ratechange"].forEach(event => {
+  document.getElementById("player").addEventListener(event, updateMediaPositionState);
 });
 
 // coming back to the app: catch anything that was held up while it was away
@@ -11661,8 +11724,9 @@ function lyricsTimedWords(synced, duration) {
 
 // Lines nobody heard, or that were heard in the wrong place, get their moment from timed lyrics.
 // Those may be of another cut: they are moved by as much as the lines around are apart in the two
-function lyricsFillFromTimed(best, words, lineOf, silent, timed) {
+function lyricsFillFromTimed(best, words, lineOf, silent, timed, sure) {
   const hits = lyricsFindWords(words, timed);
+  if (lyricsKeepToLines(best, hits, lineOf, sure)) return;
   const middle = list => list.sort((a, b) => a - b)[list.length >> 1];
   // how far the timed lyrics have to move at each word, or null when that isn't clear
   const moves = () => {
@@ -11702,6 +11766,40 @@ function lyricsFillFromTimed(best, words, lineOf, silent, timed) {
   });
 }
 
+// When the timed lyrics run alongside the song from start to end, only moved by one amount, their
+// lines say where a word can be. What was heard outside its own line was heard at the wrong moment,
+// unless both listens heard it there (sure)
+function lyricsKeepToLines(best, hits, lineOf, sure) {
+  const opens = [...lineOf.keys()].filter(i => hits[i]?.[3] === 2 && lineOf[i] !== lineOf[i - 1]);
+  const apart = opens.filter(i => best[i]).map(i => best[i][1] - hits[i][1]);
+  const beside = (one, list) => list.filter(other => Math.abs(other - one) <= 20);
+  const most = apart.reduce((top, one) => { const now = beside(one, apart); return now.length > top.length ? now : top; }, []);
+  if (most.length < 6 || most.length < apart.length * 0.4) return false;
+  const by = most.sort((a, b) => a - b)[most.length >> 1];
+  // lines in a row that agree on another amount: this is another cut, with something added or left out
+  if (apart.some((one, i) => Math.abs(one - by) > 40 && apart.length >= i + 5 && beside(one, apart.slice(i, i + 5)).length === 5)) return false;
+
+  const starts = [];
+  opens.forEach(i => {
+    const at = hits[i][1] + by;
+    if (!best[i] || !sure[i] && Math.abs(best[i][1] - at) > 60) best[i] = [hits[i][0], at, hits[i][2] + by];
+    starts[lineOf[i]] = best[i][1];
+  });
+  const first = lineOf.map(line => lineOf.indexOf(line));
+  const end = lineOf.map(line => lineOf.lastIndexOf(line) + 1);
+  const FAST = 12;   // nobody sings more words than one in this time
+  let done = -1;
+  best.forEach((hit, i) => {
+    if (!hit) return;
+    const from = starts[lineOf[i]];
+    const to = starts[lineOf[i] + 1];
+    const opener = i === first[i] && from !== undefined;
+    if (hit[1] < done || !opener && !sure[i] && (hit[1] < from + (i - first[i]) * FAST || hit[1] > to - (end[i] - i) * FAST)) best[i] = undefined;
+    else done = hit[1];
+  });
+  return true;
+}
+
 // the moment of every word, from what was heard in the song (two listens: with and without the beat).
 // null when too little fits, which is how the lyrics of another version show themselves
 function lyricsTimesByEar(lines, ears, timed = []) {
@@ -11709,6 +11807,8 @@ function lyricsTimesByEar(lines, ears, timed = []) {
   const words = split.flat();
   const lineOf = split.flatMap((line, i) => line.map(() => i));
   const [best, other] = ears.map(heard => lyricsFindWords(words, heard)).sort((a, b) => b.filter(Boolean).length - a.filter(Boolean).length);
+
+  const sure = best.map((hit, i) => Boolean(hit && other?.[i] && Math.abs(hit[1] - other[i][1]) <= 10));
 
   // the other listen fills the holes, where that keeps the order
   if (other) {
@@ -11732,17 +11832,22 @@ function lyricsTimesByEar(lines, ears, timed = []) {
   });
   const heard = best.filter(Boolean).length / Math.max(words.length, 1);
   if (heard < 0.4 || linesHit / split.filter(line => line.length).length < 0.55) return null;
-  if (timed.length) lyricsFillFromTimed(best, words, lineOf, silent, timed);
 
-  // words nobody heard go between the ones around them, at a normal speaking pace at most
-  const PACE = 30;
+  // several words at one moment: the listener knew the words there, but not when they were sung
+  const heaped = best.map((hit, i) => Boolean(best[i - 1] && hit && best[i + 1] && best[i + 1][1] - best[i - 1][1] < 12));
+  best.forEach((_, i) => { if (heaped[i - 1] || heaped[i] || heaped[i + 1]) best[i] = undefined; });
+  if (timed.length) lyricsFillFromTimed(best, words, lineOf, silent, timed, sure);
+
+  // words nobody heard go between the ones around them, at the pace of this song at most
+  const paces = best.flatMap((hit, i) => hit && best[i + 1] && lineOf[i] === lineOf[i + 1] ? [best[i + 1][1] - hit[1]] : []).sort((a, b) => a - b);
+  const PACE = paces.length < 20 ? 30 : Math.min(Math.max(paces[paces.length >> 1], 15), 30);
   const starts = best.map(hit => hit && hit[1]);
   const ends = best.map(hit => hit && hit[2]);
   for (let i = 0; i < words.length; i++) {
     if (starts[i] !== undefined) continue;
     let to = i;
     while (to < words.length && starts[to] === undefined) to += 1;
-    const from = i ? ends[i - 1] : Math.max((starts[to] ?? 0) - (to - i) * PACE, 0);
+    const from = i ? Math.min(ends[i - 1], starts[to] ?? Infinity) : Math.max((starts[to] ?? 0) - (to - i) * PACE, 0);
     const pace = to < words.length ? Math.min(Math.max(starts[to] - from, 0) / (to - i), PACE) : PACE;
     // words that open the next heard word's line wait for it, or that line would start in the pause before it
     const pause = to < words.length ? Math.max(starts[to] - from - (to - i) * pace, 0) : 0;
@@ -12052,7 +12157,9 @@ function useWordTimes(rows, times) {
     const end = words.pop();
 
     if (!words.length) {
-      row.t = !times.at ? done : Math.max(row.t, done);
+      // an ad-lib on its own belongs to the line after it, so it doesn't light up through a long intro
+      const next = times.words.slice(i + 1).find(line => line.length > 1);
+      row.t = !times.at ? Math.max(done, next ? next[0] / 100 - 2.5 : 0) : Math.max(row.t, done);
       return;
     }
 
@@ -12100,9 +12207,13 @@ function lyricsProgress(row, words, time) {
   while (i > 0 && row.words[i] > time) i -= 1;
   const { from, to, takes } = row.stops[i];
   const next = row.words[i + 1] ?? row.end;
-  // waits at the end of a word when the voice does
-  const part = Math.min(Math.max((time - row.words[i]) / Math.max(Math.min(next - row.words[i], takes), 0.04), 0), 1);
-  return from + (to - from) * part + (i === row.words.length - 1 ? Math.max(time - next, 0) : 0);
+  const room = Math.max(next - row.words[i], 0.04);
+  // runs on into the next word, and waits at the end of a word only when the voice really pauses
+  const pauses = room > takes + 0.35;
+  const through = Math.min(Math.max((time - row.words[i]) / (pauses ? takes : room), 0), 1);
+  const part = pauses ? 1 - (1 - through) ** 2 : through;
+  const until = pauses || !row.stops[i + 1] ? to : row.stops[i + 1].from;
+  return from + (until - from) * part + (i === row.words.length - 1 ? Math.max(time - next, 0) : 0);
 }
 
 // [Chorus] and friends get their own look, the rest is plain text
@@ -12453,33 +12564,60 @@ function followLyrics(force = false) {
       el.classList.toggle("lit", lyricsTimed.lines[index].adlibs[i].t <= time);
     });
   }
-  if (index === lyricsLineIndex && !force) return;
 
-  lyricsLineIndex = index;
-  lyricsLineEls.forEach((el, i) => {
-    el.classList.toggle("now", i === index);
-    if (i !== index) el.querySelector(".lyricsWords")?.style.removeProperty("background-position-x");
-    if (i === index) el.setAttribute("aria-current", "true");
-    else el.removeAttribute("aria-current");
-  });
+  // a line that is over doesn't stay lit through a long instrumental
+  const line = lyricsTimed.lines[index];
+  const rests = Boolean(line?.words) && time > line.end + 2 && (lyricsTimed.lines[index + 1]?.t ?? Infinity) > line.end + 2.4;
+  lyricsLineEls[index]?.classList.toggle("rests", rests);
 
+  if (index !== lyricsLineIndex || force) {
+    lyricsLineIndex = index;
+    lyricsLineEls.forEach((el, i) => {
+      el.classList.toggle("now", i === index);
+      el.classList.toggle("next", i === index + 1);
+      if (i !== index) {
+        el.classList.remove("rests");
+        el.querySelector(".lyricsWords")?.style.removeProperty("background-position-x");
+      }
+      if (i === index) el.setAttribute("aria-current", "true");
+      else el.removeAttribute("aria-current");
+    });
+  }
+
+  // the page sets off a moment before the line does, so the line is in place when it starts
+  const shown = Math.max(lyricsLineAt(lyricsTimed.lines, time + 0.3), 0);
+  if (shown === lyricsShownLine && !force) return;
+  lyricsShownLine = shown;
   // someone reading ahead is left alone for a few seconds
-  if (!force && Date.now() - lyricsScrolledAt < 4000) return;
+  if (force || Date.now() - lyricsScrolledAt >= 4000) glideToLyric(lyricsLineEls[shown], force);
+}
 
-  const line = lyricsLineEls[Math.max(index, 0)];
+let lyricsShownLine = -1;
+let lyricsGlide = 0;
+
+function glideToLyric(line, atOnce) {
   const scroller = lyricsScroller();
   const box = scroller.getBoundingClientRect();
   const at = line.getBoundingClientRect();
-  const calm = force || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const from = scroller.scrollTop;
+  const way = Math.min(Math.max(from + at.top - box.top - (box.height - at.height) / 2, 0), scroller.scrollHeight - scroller.clientHeight) - from;
 
-  scroller.scrollTo({
-    top: scroller.scrollTop + at.top - box.top - (box.height - at.height) / 2,
-    behavior: calm ? "auto" : "smooth"
-  });
+  cancelAnimationFrame(lyricsGlide);
+  if (atOnce || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    scroller.scrollTop = from + way;
+    return;
+  }
+  const began = performance.now();
+  const step = now => {
+    const done = Math.min(Math.max((now - began) / 600, 0), 1);
+    scroller.scrollTop = from + way * (1 - (1 - done) ** 3);
+    if (done < 1) lyricsGlide = requestAnimationFrame(step);
+  };
+  lyricsGlide = requestAnimationFrame(step);
 }
 
 ["wheel", "touchmove"].forEach(type => {
-  document.addEventListener(type, () => { lyricsScrolledAt = Date.now(); }, { passive: true });
+  document.addEventListener(type, () => { lyricsScrolledAt = Date.now(); cancelAnimationFrame(lyricsGlide); }, { passive: true });
 });
 
 async function loadLyricsForCurrentSong(force = false) {

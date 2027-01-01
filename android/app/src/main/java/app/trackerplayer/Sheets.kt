@@ -275,7 +275,7 @@ private var reportContact by mutableStateOf("")
                         Box(Modifier.weight(1f).press(role = Role.Tab) { go(to) }.semantics { selected = on }.height(37.dp).background(if (on) look.accent else Color.White.copy(alpha = .06f), RoundedCornerShape(10.dp)), Alignment.Center) { Text(text, color = if (on) look.ink else look.text, style = type(14, 600)) }
                     }
                 }
-                words(if (new) "Pick a username - it shows on the leaderboards. No email needed." else "Log in to get your playlists, settings and design on this device.")
+                words(if (new) "Pick a username - it shows on the leaderboards. No email needed." else "Log in to get your playlists, settings, design and edited songs on this device.")
                 Field(name, "Username", Modifier.testTag("username"), last = false, boxed = true) { name = it.take(20) }
                 Field(password, if (new) "Password (8+ characters)" else "Password", Modifier.testTag("password"), secret = true, last = !new, boxed = true) { password = it.take(200) }
                 if (new) Field(again, "Type the password again", secret = true, boxed = true) { again = it.take(200) }
@@ -295,13 +295,13 @@ private var reportContact by mutableStateOf("")
                 MainButton("Change password", Modifier.fillMaxWidth(), enabled = !busy) { if (next != again) wrong = "The new passwords don't match." else run({ model.changePassword(password, next) }) { note = "Password changed." } }
                 second("Back") { go("login") }
             } else if (mode == "delete") {
-                words("This deletes your account, synced playlists, your saved design and leaderboard spots for good. Playlists and the design already on this device stay here.")
+                words("This deletes your account, synced playlists, your saved design, synced edited songs and leaderboard spots for good. Playlists, edited songs and the design already on this device stay here.")
                 Field(password, "Password", secret = true, boxed = true) { password = it.take(200) }
                 problem()
                 second("Delete my account", danger = true) { run({ model.deleteAccount(password) }) { model.say("Account deleted") } }
                 second("Back") { go("login") }
             } else {
-                words(buildAnnotatedString { append("Logged in as "); withStyle(SpanStyle(look.text, fontWeight = FontWeight.Bold)) { append(who) }; append(". Your playlists, settings and design follow you to any device you log in on.") })
+                words(buildAnnotatedString { append("Logged in as "); withStyle(SpanStyle(look.text, fontWeight = FontWeight.Bold)) { append(who) }; append(". Your playlists, settings, design and edited songs follow you to any device you log in on.") })
                 if (note.isNotEmpty()) Text(note, color = look.accent, style = type(13))
                 second("Change password") { go("password") }
                 second("Log out", tag = "logout") { run({ model.logOut(); null }) { model.say("Logged out - your playlists stay on this device") } }

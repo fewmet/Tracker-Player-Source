@@ -75,7 +75,8 @@ class Downloads(context: Context, private val app: AppModel) {
 
     fun has(song: Song) = song.key in byKey
     fun isWaiting(song: Song) = song in waiting
-    fun file(song: Song) = byKey[song.key]?.let { File(folder, it.file) }
+    fun file(song: Song) = file(song.key)
+    fun file(key: String) = byKey[key]?.let { File(folder, it.file) }
     fun coverUrl(song: Song) = byKey[song.key]?.coverUrl ?: ""
     fun cover(url: String) = covers[url]
     fun lyrics(song: Song): JsonObject? = if (has(song)) runCatching { Json.parseToJsonElement(words(song).readText()).jsonObject }.getOrNull() else null

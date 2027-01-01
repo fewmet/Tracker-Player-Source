@@ -1,7 +1,7 @@
 //! The pages of the app, the sidebar and the player bar. Sizes are the site's.
 
 use super::{customize::{Editor, Part}, app::{App, Playlist, count, grouped, length_of}, look::{Look, PINK, tag}, os, parts::{WHITE, white}, sheets::{Ask, Sheet}, ui::{Rect, Ui, id, rect}};
-use crate::{paint::{Ink, ty}, rules::{lyrics::{beyond, letters, line_at}, queue::Origin, song::*, text::{clock, field}, titles::*}};
+use crate::{paint::{Ink, ty}, rules::{lyrics::{beyond, letters, line_at, rests}, queue::Origin, song::*, text::{clock, field}, titles::*}};
 use std::{collections::{HashMap, HashSet}, sync::Arc, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Debug, Hash)]
@@ -1081,6 +1081,8 @@ impl Screen {
         let wide = words.w * 0.92;
         let (time, mut tops, mut y) = (self.app.lyric_time(), vec![], head + 14.0 + 44.0 + 14.0);
         let now = timed.as_ref().and_then(|t| line_at(&t.rows, time));
+        // the page sets off a moment before the line does, so the line is in place when it starts
+        let ahead = timed.as_ref().and_then(|t| line_at(&t.rows, time + 0.3));
         if let Some(timed) = &timed {
             for row in &timed.rows {
                 let mut tall = 14.0;
@@ -1089,12 +1091,12 @@ impl Screen {
                 tops.push((y, tall.max(44.0)));
                 y += tall.max(44.0);
             }
-            let to = tops.get(now.unwrap_or(0)).map_or(0.0, |t| t.0 + t.1 / 2.0 - page.h / 2.0).max(0.0);
+            let to = tops.get(ahead.unwrap_or(0)).map_or(0.0, |t| t.0 + t.1 / 2.0 - page.h / 2.0).max(0.0);
             let new = self.following.version != self.app.words.version;
             // someone reading ahead is left alone
             let reading = self.ui.wheeled.elapsed() < Duration::from_secs(4);
-            if new { self.ui.scroll_to(key, to, true); self.following.line = now; self.following.version = self.app.words.version; self.ui.again = true; }
-            else if self.following.line != now { self.following.line = now; if !reading { self.ui.glide_to(key, to); } }
+            if new { self.ui.scroll_to(key, to, true); self.following.line = ahead; self.following.version = self.app.words.version; self.ui.again = true; }
+            else if self.following.line != ahead { self.following.line = ahead; if !reading { self.ui.glide_to(key, to); } }
         }
         let moved = self.ui.roll(key, page);
 
@@ -1169,9 +1171,11 @@ impl Screen {
             let at = rect(words.x, start + tops[n].0, wide, tops[n].1);
             if !self.ui.sees(at) { continue; }
             let touch = self.ui.button(id((key, n)), at);
-            let on = now == Some(n);
-            // the line being sung is a little larger
-            let grown = self.ui.fade(id((key, n, "now")), on);
+            let on = now == Some(n) && !rests(&timed.rows, n, time);
+            let soft = |part: f32| part * part * (3.0 - 2.0 * part);
+            // the line being sung is a little larger, and the one after it a little brighter than the rest
+            let grown = soft(self.ui.fade_over(id((key, n, "now")), on, 0.5));
+            let near = soft(self.ui.fade_over(id((key, n, "next")), on || n == now.map_or(0, |now| now + 1), 0.5));
             if grown > 0.0 { self.ui.p.grow(1.0 + 0.08 * grown, (at.x, at.middle())); }
             let mut y = at.y + 7.0;
             if !row.main.is_empty() {
@@ -1184,7 +1188,7 @@ impl Screen {
                     for (w, line) in rows {
                         let from = at.x - before;
                         let spot = |s: f32| from + edge + s * long;
-                        let brush = if style.shimmer { self.ui.p.slope((spot(-0.182), 0.0), (spot(0.202), 0.0), &[(0.0, look.accent()), (0.3125, Ink::from(WHITE)), (0.625, Ink::from(WHITE)), (1.0, look.dim())]).ok() } else { None };
+                        let brush = if style.shimmer { self.ui.p.slope((spot(-0.182), 0.0), (spot(0.202), 0.0), &[(0.0, look.accent()), (0.3125, Ink::from(WHITE)), (0.625, Ink::from(WHITE)), (1.0, look.muted())]).ok() } else { None };
                         self.ui.push(rect(at.x - 4.0, y + top, wide * 1.1, line));
                         match &brush { Some(brush) => self.ui.p.put_with(&layout, at.x, y, brush), None => self.ui.p.put(&layout, at.x, y, look.accent()) }
                         self.ui.pop();
@@ -1192,7 +1196,12 @@ impl Screen {
                         before += w;
                         top += line;
                     }
-                } else { self.ui.p.put(&layout, at.x, y, if touch.over { look.text() } else { look.dim() }); }
+                } else {
+                    let (dim, muted) = (look.dim(), look.muted());
+                    self.ui.p.put(&layout, at.x, y, if touch.over { look.text() } else { Ink(dim.0, dim.1 + (muted.1 - dim.1) * near) });
+                    // the light fades when the line is over
+                    if grown > 0.0 { self.ui.p.put(&layout, at.x, y, look.accent().a(grown)); }
+                }
                 y += h;
             }
             if !row.adlibs.is_empty() {

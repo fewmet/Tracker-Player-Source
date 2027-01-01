@@ -267,8 +267,9 @@ impl Ui {
     /// The Tab key stops at what was just drawn.
     pub fn stop(&mut self, id: u64) { if let Some(hit) = self.next.last_mut().filter(|h| h.id == id) { hit.stop = true; } }
     /// Goes from 0 to 1 and back in a moment.
-    pub fn fade(&mut self, id: u64, on: bool) -> f32 {
-        let step = self.took / 0.12;
+    pub fn fade(&mut self, id: u64, on: bool) -> f32 { self.fade_over(id, on, 0.12) }
+    pub fn fade_over(&mut self, id: u64, on: bool, seconds: f32) -> f32 {
+        let step = self.took / seconds;
         let known = self.fades.entry(id).or_insert((if on { 1.0 } else { 0.0 }, 0));
         known.0 = if on { (known.0 + step).min(1.0) } else { (known.0 - step).max(0.0) };
         known.1 = self.turn;

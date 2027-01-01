@@ -118,6 +118,7 @@
   let graph = null;
   let starting = false;
   let sleep = 0;
+  let silent = 0;
   const outside = link => /^https?:/i.test(link || "") && !link.startsWith(location.origin + "/");
   const song = () => ({ key: currentSong?.link || "", look: looks.get(currentSong?.link) });
 
@@ -153,10 +154,21 @@
         volume.gain.setTargetAtTime(level, context.currentTime, 0.015);
       } });
       graph = { context, node };
+      context.addEventListener("statechange", heard);
     } catch (err) {
       context?.close();
     }
     starting = false;
+  }
+
+  // A phone can stop the engine while the song counts on without a sound. It is started again,
+  // and when that fails the song is paused, so that Play on the lock screen brings the sound back
+  function heard() {
+    const { context } = graph;
+    if (player.paused || context.state === "running") return;
+    context.resume().catch(() => {});
+    clearTimeout(silent);
+    silent = setTimeout(() => { if (!player.paused && context.state !== "running") player.pause(); }, 3000);
   }
 
   const answers = new Map();
@@ -173,7 +185,7 @@
   if (able) {
     player.addEventListener("play", () => {
       clearTimeout(sleep);
-      if (graph) graph.context.resume(); else start();
+      if (graph) heard(); else start();
     });
     player.addEventListener("playing", start);
     player.addEventListener("loadstart", () => {

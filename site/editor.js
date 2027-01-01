@@ -799,7 +799,7 @@
     return { close };
   }
 
-  window.trackerEditor = { open: openSongEditor, toSource, toEdited, joined, whole, lengthOf, toWav, rateOf, hitsOf, beatOf };
+  window.trackerEditor = { open: openSongEditor, toSource, toEdited, joined, whole, lengthOf, toWav, decode, rateOf, hitsOf, beatOf };
 
   const style = document.createElement("style");
   style.textContent = `

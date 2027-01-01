@@ -19,16 +19,26 @@ function openEditor({ title, look, parts }) {
   editor = trackerEditor.open({
     title, look, parts, file: () => get("song"), other: () => get("song.wav"),
     keepLook: look => send("look", { data: look }),
-    async save(parts, wav, length) {
-      send("begin");
-      // in pieces that can be divided by three, so that they join without gaps
-      for (let at = 0; wav && at < wav.size; at += 786432) send("piece", { data: await base64(wav.slice(at, at + 786432)) });
-      const done = new Promise(tell => { saved = tell; });
-      send("save", { data: JSON.stringify({ parts, length }) });
-      if (!await done) throw new Error("the app couldn't keep it");
-    },
+    save: give,
     closed: () => send("close")
   });
+  return true;
+}
+async function give(parts, wav, length) {
+  send("begin");
+  // in pieces that can be divided by three, so that they join without gaps
+  for (let at = 0; wav && at < wav.size; at += 786432) send("piece", { data: await base64(wav.slice(at, at + 786432)) });
+  const done = new Promise(tell => { saved = tell; });
+  send("save", { data: JSON.stringify({ parts, length }) });
+  if (!await done) throw new Error("the app couldn't keep it");
+}
+// the sound of an edit from another device, without showing anything
+function makeEdit(parts) {
+  (async () => {
+    let sound;
+    try { sound = await trackerEditor.decode(await get("song")); } catch (err) { sound = await trackerEditor.decode(await get("song.wav")); }
+    await give(parts, trackerEditor.toWav(sound, parts), sound.duration);
+  })().catch(() => send("failed"));
   return true;
 }
 </script>

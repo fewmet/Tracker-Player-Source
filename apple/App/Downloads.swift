@@ -52,7 +52,8 @@ import SwiftUI
 
     func has(_ song: Song) -> Bool { byKey[song.key] != nil }
     func isWaiting(_ song: Song) -> Bool { waiting.contains(song) }
-    func file(_ song: Song) -> URL? { byKey[song.key].map { folder.appending(path: $0.file) } }
+    func file(_ song: Song) -> URL? { file(song.key) }
+    func file(_ key: String) -> URL? { byKey[key].map { folder.appending(path: $0.file) } }
     func coverUrl(_ song: Song) -> String { byKey[song.key]?.coverUrl ?? "" }
     func cover(_ url: String) -> URL? { covers[url].map { folder.appending(path: $0) } }
     func lyrics(_ song: Song) -> JSON? { has(song) ? parseJSON(try? String(contentsOf: folder.appending(path: name(song.key) + ".lyrics"), encoding: .utf8)) as? JSON : nil }

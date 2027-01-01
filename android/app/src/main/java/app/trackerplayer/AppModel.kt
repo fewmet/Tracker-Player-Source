@@ -141,7 +141,7 @@ class AppModel(val app: Application) : Playback.Events {
             override fun onAvailable(network: Network) {
                 if (!away) return
                 away = false
-                scope.launch { changed(); online++; downloads.run(); refreshArtists(); load(); artist?.let(::loadCovers) }
+                scope.launch { changed(); online++; edits.tryAgain(); downloads.run(); refreshArtists(); load(); artist?.let(::loadCovers) }
             }
         })
     }
@@ -314,6 +314,7 @@ class AppModel(val app: Application) : Playback.Events {
     private var sorting = 0
     private fun sortOut(list: List<Song>) {
         songs = list
+        edits.learn(list)
         val rule = rules
         val turn = ++sorting
         scope.launch {
@@ -418,6 +419,8 @@ class AppModel(val app: Application) : Playback.Events {
         artists.find { it.key == song.artist }?.let { if (it.key !in covers) loadCovers(it) }
         lyrics.songChanged(song)
         queueChanged()
+        edits.learn(listOf(song))
+        edits.make()
     }
 
     /** The line over the player. */
@@ -476,8 +479,9 @@ class AppModel(val app: Application) : Playback.Events {
     }
 
     /** After an edit: the song that plays goes on at the same place, [at] in its file. */
-    fun editChanged(song: Song, at: Double?) {
-        if (at != null) {
+    fun editChanged(at: Double?) {
+        val song = current
+        if (at != null && song != null) {
             val edit = edits.of(song)
             val start = edit?.fromFile(at) ?: at
             playback.swap(item(song), if (edit != null && start >= edit.plays - 1) 0.0 else start)
@@ -667,7 +671,7 @@ class AppModel(val app: Application) : Playback.Events {
         if (!reply.ok) { username = store["app.username"]; return }
         username = reply.json.text("username").ifEmpty { null }
         store["app.username"] = username
-        if (username != null) { remember(reply.json); sync(); design.follow() }
+        if (username != null) { remember(reply.json); sync(); design.follow(); edits.sync() }
     }
     /** The number too: a name can be deleted and taken again. */
     private fun remember(me: JsonObject) { store["app.account"] = "${me.text("id")} ${me.text("username")}" }
@@ -688,13 +692,14 @@ class AppModel(val app: Application) : Playback.Events {
         store["app.username"] = username
         remember(reply.json)
         if (!sync(first = true)) say("Logged in, but your playlists couldn't be fetched yet. They come when the connection is back.")
-        scope.launch { design.follow() }
+        scope.launch { design.follow(); edits.sync() }
         return null
     }
     suspend fun logOut() {
         design.save()
         sync()
         design.follow()
+        edits.sync()
         site.send("/api/auth/logout", method = "POST")
         username = null
         store["app.account"] = null
@@ -757,7 +762,7 @@ class AppModel(val app: Application) : Playback.Events {
         } finally { oneSync.unlock() }
     }
 
-    fun comeBack() { if (username != null) scope.launch { sync(); design.follow() } }
+    fun comeBack() { edits.cameBack(); if (username != null) scope.launch { sync(); design.follow() } }
 
     companion object {
         private val PILLOWS = Regex("[a-f0-9]{32}", RegexOption.IGNORE_CASE)

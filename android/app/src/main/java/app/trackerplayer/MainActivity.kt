@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); model.lastFm.answered(intent) }
     override fun onStart() { super.onStart(); model.comeBack() }
-    override fun onStop() { super.onStop(); design.save() }
+    override fun onStop() { super.onStop(); design.save(); model.edits.wentAway() }
 }
 
 enum class Tab(val label: String, val icon: Int) { ERAS("Eras", R.drawable.i_eras), SEARCH("Search", R.drawable.i_search), MIX("Mix", R.drawable.i_shuffle), BOARD("Leaderboard", R.drawable.i_trophy), LIBRARY("Library", R.drawable.i_library) }
@@ -191,6 +191,7 @@ fun android.content.Context.openWeb(address: String) {
             design.picking?.let { ColorBox(it) { design.picking = null } }
             nav.ask?.let { ask -> AskBox(ask) { nav.ask = null } }
             nav.wrapped?.let { WrappedScreen(it) { nav.wrapped = null } }
+            EditMaker()
             nav.editing?.let { EditorScreen(it) { nav.editing = null } }
         }
         Sheets()

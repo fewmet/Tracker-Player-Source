@@ -131,7 +131,7 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
                 let was = self.offline
                 self.offline = !there
                 if there == was { self.queue.hereChanged(); self.queueChanged(); self.downloads.run() }
-                if there && was { self.online += 1; await self.refreshArtists(); self.load(); if let artist = self.artist { self.loadCovers(artist) } }
+                if there && was { self.online += 1; self.edits.tryAgain(); await self.refreshArtists(); self.load(); if let artist = self.artist { self.loadCovers(artist) } }
             }
         }
         line.start(queue: .main)
@@ -333,6 +333,7 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
     @ObservationIgnored private var sorting = 0
     private func sortOut(_ list: [Song]) {
         songs = list
+        edits.learn(list)
         sorting += 1
         let rule = rules, turn = sorting
         Task {
@@ -432,6 +433,8 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         lyrics.songChanged(song)
         queueChanged()
         showOnLockScreen(song)
+        edits.learn([song])
+        edits.make()
     }
     /** The song's exact length, from the site: Apple's player only guesses it for Ogg files, often half a minute off. 0 when it is not known. */
     @ObservationIgnored private var exact = 0.0
@@ -491,8 +494,8 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
     }
 
     /** After an edit: the song that plays goes on at the same place, `at` in its file. */
-    func editChanged(_ song: Song, at: Double?) {
-        if let at {
+    func editChanged(at: Double?) {
+        if let at, let song = current {
             let edit = edits.of(song), start = edit?.fromFile(at) ?? at
             askLength(song)
             sound.swap(song, at: edit.map { start >= $0.plays - 1 } == true ? 0 : start)
@@ -724,7 +727,7 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         if !site.hasSession { return }
         let reply = await site.send("/api/me")
         username = reply.ok ? reply.json["username"] as? String : store["app.username"]
-        if reply.ok { store["app.username"] = username; if username != nil { remember(reply.json); await sync(); await design.follow() } }
+        if reply.ok { store["app.username"] = username; if username != nil { remember(reply.json); await sync(); await design.follow(); await edits.sync() } }
     }
     /** The number too: a name can be deleted and taken again. */
     private func remember(_ me: JSON) { store["app.account"] = "\(me.text("id")) \(me.text("username"))" }
@@ -743,12 +746,12 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         username = reply.json.text("username")
         store["app.username"] = username
         remember(reply.json)
-        defer { Task { await design.follow() } }
+        defer { Task { await design.follow(); await edits.sync() } }
         if !(await sync(first: true)) { say("Logged in, but your playlists couldn't be fetched yet. They come when the connection is back.") }
         return nil
     }
     private func forgetAccount() { username = nil; store["app.username"] = nil; store["app.joined"] = nil; store["app.account"] = nil }
-    func logOut() async { design.save(); await sync(); await design.follow(); _ = await site.send("/api/auth/logout", method: "POST"); forgetAccount() }
+    func logOut() async { design.save(); await sync(); await design.follow(); await edits.sync(); _ = await site.send("/api/auth/logout", method: "POST"); forgetAccount() }
     func changePassword(_ now: String, _ next: String) async -> String? { let reply = await site.send("/api/me/password", ["current": now, "next": next]); return reply.ok ? nil : reply.error }
     /** Sends a problem to the people behind the app; nil when it arrived. */
     func report(_ text: String, contact: String, song: Song?) async -> String? {
@@ -780,7 +783,7 @@ private func away<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         syncTask?.cancel()
         syncTask = Task { try? await Task.sleep(for: .milliseconds(1200)); if !Task.isCancelled { await sync() } }
     }
-    func comeBack() { if username != nil { Task { await sync(); await design.follow() } } }
+    func comeBack() { edits.cameBack(); if username != nil { Task { await sync(); await design.follow() } } }
 
     /** One at a time, each after the one before it. */
     @discardableResult func sync(first: Bool = false) async -> Bool {

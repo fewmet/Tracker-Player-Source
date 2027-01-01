@@ -120,6 +120,7 @@ pub struct App {
     /// the year whose Wrapped has not been seen yet
     pub wrapped: Option<i64>,
     pub edits: Vec<super::cutter::Edit>,
+    pub edit_sync: super::cutter::EditSync,
     /// a picture picked for a button, with the button it is for
     pub uploaded: Option<(String, Result<String, String>)>,
     /// a tagged download is being saved
@@ -157,7 +158,7 @@ impl App {
             official: vec![], artists: vec![], artist: None, section: store.get("app.section").unwrap_or("unreleased").into(), photos: HashMap::new(), songs: vec![], visible: vec![], eras: vec![], index: Arc::new(SearchIndex::new(&[])), index_turn: 0, playable: 0, loading: true, problem: None,
             covers: HashMap::new(), asked_covers: HashSet::new(), load_turn: 0, sort_turn: 0, rules: ShowRules::default(), titles: TitleRules::default(), separate: false, first: "yeat".into(), playlists: vec![], lyrics_look: Lyrics::default(),
             sound, queue: PlayQueue::default(), current: None, looping: false, mixing: vec![], mix_status: String::new(), history: vec![], seconds: 0.0, volume: 1.0, loud: 1.0, failures: 0, listened: 0.0, counted: false, told: 0, last_at: 0.0, last_tick: Instant::now(), play_turn: 0, play_number: None, told_discord: Default::default(), settled: Instant::now(), words: Words::default(),
-            toast: None, username: None, donate: None, tone: super::tone::Tone::read(""), looks: Default::default(), downloads: Default::default(), online: super::os::online(), uploaded: None, wrapped: None, edits: vec![], saving: false, scrobbler_ready: None, scrobble_secret: String::new(), update: Status::Idle, busy: false, wrong: String::new(), sync_at: None, syncing: false, sync_again: false, designing: false, board: None, shared: None, wants: None, scrobbled: false, now_told: false, not_before: Instant::now(), ticks: 0, store,
+            toast: None, username: None, donate: None, tone: super::tone::Tone::read(""), looks: Default::default(), downloads: Default::default(), online: super::os::online(), uploaded: None, wrapped: None, edits: vec![], edit_sync: Default::default(), saving: false, scrobbler_ready: None, scrobble_secret: String::new(), update: Status::Idle, busy: false, wrong: String::new(), sync_at: None, syncing: false, sync_again: false, designing: false, board: None, shared: None, wants: None, scrobbled: false, now_told: false, not_before: Instant::now(), ticks: 0, store,
         };
         if let Some(saved) = app.store.get("trackerLyricsLook").and_then(|t| serde_json::from_str::<Value>(t).ok()) { app.lyrics_look.take(&saved); }
         let volume = app.store.get("trackerVolume").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.0, 1.0);
@@ -474,6 +475,7 @@ impl App {
         self.lyrics_for_new_song();
         self.settled = Instant::now();
         self.follow();
+        self.make_edits();
         true
     }
     fn fresh_play(&mut self) {
@@ -621,7 +623,7 @@ impl App {
         if self.last_tick.elapsed() >= Duration::from_secs(1) {
             self.last_tick = Instant::now();
             let online = super::os::online();
-            if online && !self.online { self.online = true; self.run_downloads(); if self.official.is_empty() { self.refresh_artists(); } }
+            if online && !self.online { self.online = true; self.try_edits_again(); self.run_downloads(); if self.official.is_empty() { self.refresh_artists(); } }
             self.online = online;
             self.ticks += 1;
             if self.ticks % 15 == 0 && self.playing() { self.learn_look(); }
@@ -813,7 +815,7 @@ impl App {
             if !reply.ok() { return; }
             app.username = reply.json["username"].as_str().map(Into::into);
             app.store.set("app.username", app.username.clone());
-            if app.username.is_some() { app.know(&reply.json); app.sync(false); app.follow_design(); app.ask_wrapped(); }
+            if app.username.is_some() { app.know(&reply.json); app.sync(false); app.follow_design(); app.sync_edits(); app.ask_wrapped(); }
         });
     }
     /// What went wrong is put into `wrong`.
@@ -831,6 +833,7 @@ impl App {
             app.say(if create { format!("Account created - welcome, {who}") } else { format!("Logged in as {who}") });
             app.sync(true);
             app.follow_design();
+            app.sync_edits();
             app.ask_wrapped();
         });
     }

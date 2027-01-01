@@ -114,7 +114,7 @@ fn run(show: isize, status: update::Status) -> Result<(), Box<dyn std::error::Er
                 }
                 WindowEvent::MouseWheel { delta, .. } => { let by = match delta { MouseScrollDelta::LineDelta(_, y) => y * 100.0 / 3.0, MouseScrollDelta::PixelDelta(at) => at.y as f32, _ => 0.0 }; screen.wheel(by, keys.control_key()); dirty = true; }
                 WindowEvent::ModifiersChanged(now) => keys = now,
-                WindowEvent::Focused(true) => dirty = true,
+                WindowEvent::Focused(true) => { screen.app.look_for_edits(); dirty = true; }
                 WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => { screen.key(&event.logical_key, event.physical_key, keys, event.repeat); dirty = true; }
                 _ => {}
             },

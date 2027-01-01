@@ -151,8 +151,9 @@ func timedWords(_ synced: [LrcVersion], _ seconds: Double) -> [Heard] {
 
 /** Lines nobody heard, or that were heard in the wrong place, get their moment from timed lyrics.
     Those may be of another cut: they are moved by as much as the lines around are apart in the two. */
-private func fillFromTimed(_ best: inout [Heard?], _ words: [String], _ lineOf: [Int], _ silentLines: [Bool], _ timed: [Heard]) {
+private func fillFromTimed(_ best: inout [Heard?], _ words: [String], _ lineOf: [Int], _ silentLines: [Bool], _ timed: [Heard], _ sure: [Bool]) {
     let hits = findWords(words, timed)
+    if keepToLines(&best, hits, lineOf, sure) { return }
     var silent = silentLines
     // how far the timed lyrics have to move at each word, or nil when that isn't clear
     func moves() -> [(both: Bool, by: Int?)] {
@@ -191,6 +192,38 @@ private func fillFromTimed(_ best: inout [Heard?], _ words: [String], _ lineOf: 
     }
 }
 
+/** When the timed lyrics run alongside the song from start to end, only moved by one amount, their lines say where a word can be.
+    What was heard outside its own line was heard at the wrong moment, unless both listens heard it there (sure). */
+private func keepToLines(_ best: inout [Heard?], _ hits: [Heard?], _ lineOf: [Int], _ sure: [Bool]) -> Bool {
+    let opens = lineOf.indices.filter { hits[$0]?.sure == 2 && ($0 == 0 || lineOf[$0] != lineOf[$0 - 1]) }
+    let apart = opens.compactMap { i in best[i].map { $0.from - hits[i]!.from } }
+    func beside(_ one: Int, _ list: [Int]) -> [Int] { list.filter { abs($0 - one) <= 20 } }
+    var most: [Int] = []
+    for one in apart { let now = beside(one, apart); if now.count > most.count { most = now } }
+    if most.count < 6 || Double(most.count) < Double(apart.count) * 0.4 { return false }
+    let by = most.sorted()[most.count / 2]
+    // lines in a row that agree on another amount: this is another cut, with something added or left out
+    if apart.indices.contains(where: { i in abs(apart[i] - by) > 40 && apart.count >= i + 5 && beside(apart[i], Array(apart[i..<i + 5])).count == 5 }) { return false }
+
+    var starts: [Int: Int] = [:], first: [Int: Int] = [:], end: [Int: Int] = [:]
+    for i in opens {
+        let hit = hits[i]!, at = hit.from + by
+        if best[i] == nil || !sure[i] && abs(best[i]!.from - at) > 60 { best[i] = Heard(word: hit.word, from: at, to: hit.to + by) }
+        starts[lineOf[i]] = best[i]!.from
+    }
+    for (i, line) in lineOf.enumerated() { if first[line] == nil { first[line] = i }; end[line] = i + 1 }
+    let fast = 12 // nobody sings more words than one in this time
+    var done = -1
+    for i in best.indices {
+        guard let hit = best[i] else { continue }
+        let line = lineOf[i], from = starts[line]
+        let early = from.map { hit.from < $0 + (i - first[line]!) * fast } ?? false, late = starts[line + 1].map { hit.from > $0 - (end[line]! - i) * fast } ?? false
+        let opener = i == first[line] && from != nil
+        if hit.from < done || !opener && !sure[i] && (early || late) { best[i] = nil } else { done = hit.from }
+    }
+    return true
+}
+
 /** When each word of each line is sung (hundredths of a second, last one is the line's end), or nil when the lyrics are not what is sung. */
 func lyricTimesByEar(_ lines: [String], _ ears: [[Heard]], timed: [Heard] = []) -> [[Int]]? {
     let split = lines.map { $0.isEmpty ? [] : $0.components(separatedBy: " ") }
@@ -201,6 +234,7 @@ func lyricTimesByEar(_ lines: [String], _ ears: [[Heard]], timed: [Heard] = []) 
         return x == y ? a.offset < b.offset : x > y
     }.map(\.element)
     guard var best = ranked.first else { return nil }
+    let sure = words.indices.map { i in ranked.count > 1 && best[i] != nil && ranked[1][i] != nil && abs(best[i]!.from - ranked[1][i]!.from) <= 10 }
     if ranked.count > 1 {
         let other = ranked[1]
         var next = [Double](repeating: 0, count: words.count), at = Double.infinity
@@ -219,14 +253,19 @@ func lyricTimesByEar(_ lines: [String], _ ears: [[Heard]], timed: [Heard] = []) 
         first += line.count
     }
     if Double(best.filter { $0 != nil }.count) / Double(max(words.count, 1)) < 0.4 || Double(linesHit) / Double(split.filter { !$0.isEmpty }.count) < 0.55 { return nil }
-    if !timed.isEmpty { fillFromTimed(&best, words, lineOf, silent, timed) }
-    let pace = 30.0
+    // several words at one moment: the listener knew the words there, but not when they were sung
+    let heaped = best.indices.map { i in i > 0 && i + 1 < best.count && best[i] != nil && best[i - 1] != nil && best[i + 1] != nil && best[i + 1]!.from - best[i - 1]!.from < 12 }
+    for i in best.indices where heaped[i] || i > 0 && heaped[i - 1] || i + 1 < heaped.count && heaped[i + 1] { best[i] = nil }
+    if !timed.isEmpty { fillFromTimed(&best, words, lineOf, silent, timed, sure) }
+    // words nobody heard go at the pace of this song at most
+    let paces = best.indices.dropLast().compactMap { i in lineOf[i] == lineOf[i + 1] ? best[i].flatMap { a in best[i + 1].map { $0.from - a.from } } : nil }.sorted()
+    let pace = paces.count < 20 ? 30.0 : Double(min(max(paces[paces.count / 2], 15), 30))
     var starts = best.map { $0?.from }, ends = best.map { $0?.to }, i = 0
     while i < words.count {
         if starts[i] == nil {
             var to = i
             while to < words.count, starts[to] == nil { to += 1 }
-            let from = i > 0 ? Double(ends[i - 1]!) : max(Double((to < words.count ? starts[to] : nil) ?? 0) - Double(to - i) * pace, 0)
+            let from = i > 0 ? Double(min(ends[i - 1]!, (to < words.count ? starts[to] : nil) ?? .max)) : max(Double((to < words.count ? starts[to] : nil) ?? 0) - Double(to - i) * pace, 0)
             let each = to < words.count ? min(max(Double(starts[to]!) - from, 0) / Double(to - i), pace) : pace
             // words that open the next heard word's line wait for it, or that line would start in the pause before it
             let pause = to < words.count ? max(Double(starts[to]!) - from - Double(to - i) * each, 0) : 0
@@ -256,7 +295,12 @@ func useWordTimes(_ rows: inout [LyricRow], _ words: [[Int]]?, _ at: [Double]?) 
     var done = 0.0
     for i in rows.indices {
         let was = rows[i].t, times = words[i].map { Double($0) / 100 }
-        if times.count < 2 { rows[i].t = at == nil ? done : max(rows[i].t, done); continue }
+        if times.count < 2 {
+            // an ad-lib on its own belongs to the line after it, so it doesn't light up through a long intro
+            let next = words[(i + 1)...].first { $0.count > 1 }
+            rows[i].t = at == nil ? max(done, next.map { Double($0[0]) / 100 - 2.5 } ?? 0) : max(rows[i].t, done)
+            continue
+        }
         let sung = Array(times.dropLast()), end = times.last!
         rows[i].words = sung
         rows[i].end = end
@@ -298,9 +342,18 @@ public func lyricLetters(_ row: LyricRow, _ time: Double) -> Double {
     guard let words = row.words else { return min(max((time - row.t) / (row.sung * 0.85), 0), 1) * Double(row.main.units) }
     var i = words.count - 1
     while i > 0, words[i] > time { i -= 1 }
-    let next = i + 1 < words.count ? words[i + 1] : row.end, long = Double(row.texts[i].units)
-    let part = min(max((time - words[i]) / max(min(next - words[i], 0.1 + long * 0.06), 0.04), 0), 1)
-    return row.texts.prefix(i).reduce(0) { $0 + Double($1.units + 1) } + long * part
+    let last = i + 1 == words.count, long = Double(row.texts[i].units)
+    let room = max((last ? row.end : words[i + 1]) - words[i], 0.04), takes = 0.1 + long * 0.06
+    // runs on into the next word, and waits at the end of a word only when the voice really pauses
+    let pauses = room > takes + 0.35
+    let through = min(max((time - words[i]) / (pauses ? takes : room), 0), 1)
+    return row.texts.prefix(i).reduce(0) { $0 + Double($1.units + 1) } + (pauses || last ? long : long + 1) * (pauses ? 1 - (1 - through) * (1 - through) : through)
+}
+
+/** The line is over and the next one is far off: it doesn't stay lit through a long instrumental. */
+public func lyricRests(_ rows: [LyricRow], _ index: Int, _ time: Double) -> Bool {
+    guard rows.indices.contains(index), rows[index].words != nil else { return false }
+    return time > rows[index].end + 2 && (index + 1 >= rows.count || rows[index + 1].t > rows[index].end + 2.4)
 }
 
 public struct TimedLyrics { public var rows: [LyricRow]; public let fromVoice, exact: Bool }
