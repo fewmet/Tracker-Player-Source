@@ -3591,6 +3591,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.2c1.3 0 2.2.7 2.9 1.7l5 7c.7 1 1.6 1.7 2.9 1.7H21"/><path d="M3 17h3.2c1.3 0 2.2-.7 2.9-1.7l.5-.7"/><path d="M14.4 9.4l.7-1c.7-1 1.6-1.7 2.9-1.7H21"/><path d="M18.4 4.2L21.2 7l-2.8 2.8"/><path d="M18.4 14.2L21.2 17l-2.8 2.8"/></svg>
         </button>
 
+        <button id="loopBtn" class="exBtn" onclick="toggleLoop()" title="Loop is off" aria-label="Loop this song" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.2V10a3.4 3.4 0 0 1 3.4-3.4h12.4"/><path d="M16.8 3.4L20 6.6l-3.2 3.2"/><path d="M20 12.8V14a3.4 3.4 0 0 1-3.4 3.4H4.2"/><path d="M7.2 20.6L4 17.4l3.2-3.2"/><path d="M11 10.9l1.4-.9v4.2"/></svg>
+        </button>
+
         <button id="queueBtn" class="exBtn" onclick="openQueueModal()" title="Up next" aria-label="Up next">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M9.5 6h11M9.5 12h11M9.5 18h11"/><circle cx="4.6" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="4.6" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="4.6" cy="18" r="1.4" fill="currentColor" stroke="none"/></svg>
         </button>
@@ -4217,7 +4221,7 @@
             <span class="rowText"><span>Windows</span><small>Updates itself</small></span>
             <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>
           </a>
-          <a class="formRow rowButton" data-system="mac" href="https://github.com/fewmet/Tracker-Player-Desktop/releases/latest" target="_blank" rel="noopener">
+          <a class="formRow rowButton" data-system="mac" href="https://github.com/fewmet/Tracker-Player-Desktop/releases/tag/v1.1.3" target="_blank" rel="noopener">
             <span class="rowText"><span>Mac</span><small>macOS 14 or newer</small></span>
             <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>
           </a>
@@ -5111,6 +5115,20 @@ function updateShuffleButton() {
 function toggleShuffle() {
   setPlayMode(playMode === "shuffle" ? "order" : "shuffle");
   showToast(playMode === "shuffle" ? "Shuffle on" : "Shuffle off · playing in order", { duration: 1600 });
+}
+
+// plays the same song over and over; Next still moves on, and then that song loops
+let loopSong = false;
+
+function toggleLoop() {
+  loopSong = !loopSong;
+
+  const btn = document.getElementById("loopBtn");
+  btn.classList.toggle("active", loopSong);
+  btn.setAttribute("aria-pressed", loopSong ? "true" : "false");
+  btn.title = loopSong ? "Loop is on" : "Loop is off";
+
+  showToast(loopSong ? "Looping this song" : "Loop off", { duration: 1600 });
 }
 
 // the rest of a running playlist follows the shuffle switch too
@@ -7062,10 +7080,11 @@ function applyDesktopLayout() {
   moveInto(".npExtras", "dtRightSlot");
   moveInto(".volumeRow", "dtRightSlot");
 
-  // shuffle sits beside the transport on desktop, like every desktop player
+  // shuffle and loop sit at the two ends of the transport on desktop, like every desktop player
   const transport = document.querySelector(".transport");
   const shuffle = document.getElementById("shuffleModeBtn");
   if (transport && shuffle) transport.insertBefore(shuffle, transport.firstChild);
+  if (transport) transport.appendChild(document.getElementById("loopBtn"));
 
   document.getElementById("screen").hidden = true;
   document.getElementById("desktopShell").hidden = false;
@@ -7095,11 +7114,12 @@ function applyMobileLayout() {
     if (node) screen.appendChild(node);
   });
 
-  // shuffle goes back between lyrics and the queue
+  // shuffle and loop go back between lyrics and the queue
   const extras = document.querySelector(".npExtras");
   const shuffle = document.getElementById("shuffleModeBtn");
   const queueBtn = document.getElementById("queueBtn");
   if (extras && shuffle) extras.insertBefore(shuffle, queueBtn || null);
+  if (extras) extras.insertBefore(document.getElementById("loopBtn"), queueBtn || null);
 
   document.getElementById("desktopShell").hidden = true;
   screen.hidden = false;
@@ -11098,7 +11118,28 @@ function finishSong() {
   resetStuckClock();
 
   addToListeningHistory(currentSong);
-  advanceToNextPlayableSong();
+  if (loopSong && currentSong) playAgain();
+  else advanceToNextPlayableSong();
+}
+
+// the same song from the top, which counts as a new play
+function playAgain() {
+  const player = document.getElementById("player");
+
+  finishedKey = null;   // a clip shorter than the guard above still loops
+  lastfmPlaybackToken += 1;
+  lastfmScrobbledCurrentSong = false;
+  lastfmSongStartTimestamp = Math.floor(Date.now() / 1000);
+  resetPlaybackRecovery();
+  updateLastFmScrobbleButton();
+
+  if (player.ended) {
+    player.currentTime = 0;
+    player.play().catch(() => {});
+  } else {
+    // the connection was cut at the end, so what is here can't be trusted to start over
+    loadAndPlayCurrentSong();
+  }
 }
 
 // how far the browser has actually downloaded

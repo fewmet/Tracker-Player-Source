@@ -1,0 +1,51 @@
+[package]
+name = "tracker-player"
+version = "2.2.0"
+edition = "2024"
+description = "Tracker Player"
+
+[dependencies]
+wry = "0.58"
+tao = "0.38"
+tray-icon = "0.29"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+# reads what the browser version of the app had saved
+rusty-leveldb = "4"
+windows-numerics = "0.3"
+# plays the Ogg songs; a copy, so that a build never needs it to be online
+opus-pure = { path = "vendor/opus-pure" }
+windows = { version = "0.62", features = [
+  "Data_Json", "Globalization", "Media", "Storage_Streams", "Win32_System_WinRT", "Foundation_Collections", "Foundation_Numerics", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_DirectComposition", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_Security", "Win32_Security_Cryptography", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Win32_System_Com",
+  "Win32_Networking_WinInet", "Win32_UI_Controls_Dialogs", "Win32_Media", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_MediaFoundation", "Win32_Media_Multimedia", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
+  "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL"] }
+objc2-web-kit = { version = "0.3", features = ["WKWebView"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# the pretend Discord in the tests
+windows = { version = "0.62", features = ["Win32_System_IO"] }
+
+[dev-dependencies]
+# unpacks the site's answers the tests compare with
+flate2 = "1"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -30,6 +30,7 @@
     { id: "pause", label: "Pause", group: "player", tone: "bg", pair: "play", sel: ["#playIcon .svgPause", "#miniPlayIcon .svgPause"], btn: [".playBtn:has(#playIcon.isPause)"] },
     { id: "next", label: "Next", group: "player", tone: "text", sel: ['.transport [aria-label="Next"] svg', '#miniPlayer [aria-label="Next"] svg'], btn: ['.transport [aria-label="Next"]'] },
     { id: "shuffle", label: "Shuffle", group: "player", tone: "green", sel: ["#shuffleModeBtn svg"], btn: ["#shuffleModeBtn"], off: ["#shuffleModeBtn:not(.active) svg"] },
+    { id: "loop", label: "Loop", group: "player", tone: "green", sel: ["#loopBtn svg"], btn: ["#loopBtn"], off: ["#loopBtn:not(.active) svg"] },
     { id: "lyrics", label: "Lyrics", group: "player", tone: "text", sel: ["#lyricsBtn svg"], btn: ["#lyricsBtn"] },
     { id: "queue", label: "Up next", group: "player", tone: "text", sel: ["#queueBtn svg"], btn: ["#queueBtn"] },
     { id: "volume", label: "Volume", group: "player", tone: "text", pair: "muted", sel: [".volumeRow:not(.muted) .volIcon"], btn: [".volumeRow:not(.muted) .volMuteBtn"] },
@@ -434,7 +435,7 @@
   const isPlay = slot => slot.id === "play" || slot.id === "pause";
 
   // ring, disc and tile shrink the icon, so a theme only uses them where there is room to read it
-  const ROOMY = ["previous", "next", "shuffle", "lyrics", "queue", "volume", "muted"];
+  const ROOMY = ["previous", "next", "shuffle", "loop", "lyrics", "queue", "volume", "muted"];
   const themeStyle = (slot, theme) => slot.div || (["ring", "disc", "tile"].includes(theme.icons) && !ROOMY.includes(slot.id)) ? "default" : theme.icons;
   const packShape = (slot, theme) => {
     if (!theme.pack) return;
