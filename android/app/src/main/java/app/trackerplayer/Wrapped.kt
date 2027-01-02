@@ -95,6 +95,8 @@ private class FromPage(private val view: WebView, private val close: () -> Unit)
                 settings.mediaPlaybackRequiresUserGesture = false
                 addJavascriptInterface(FromPage(this, close), "TrackerApp")
                 webViewClient = object : WebViewClient() {
+                    /** Without this Android ends the whole app, music too, when the pages' process dies, as on a phone short of memory. */
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { view.post { close() }; return true }
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame && !request.url.toString().startsWith(Site.HOME + "/")
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) { if (request.isForMainFrame) failed() }
                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, reply: WebResourceResponse) { if (request.isForMainFrame) failed() }

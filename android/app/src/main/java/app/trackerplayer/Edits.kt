@@ -212,6 +212,8 @@ private class FromEditor(private val view: WebView, private val song: Song?, pri
                 settings.mediaPlaybackRequiresUserGesture = false
                 addJavascriptInterface(FromEditor(this, song, making, close), "TrackerApp")
                 webViewClient = object : WebViewClient() {
+                    /** Without this Android ends the whole app, music too, when the pages' process dies, as on a phone short of memory. */
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { view.post { if (making != null) model.edits.made(making, null) else close() }; return true }
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse = when (request.url.toString()) {
                         ADDRESS -> WebResourceResponse("text/html", "utf-8", view.context.assets.open("editor.html"))

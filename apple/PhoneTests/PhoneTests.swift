@@ -176,8 +176,17 @@ final class PhoneTests: XCTestCase {
         if allow.waitForExistence(timeout: 10) { allow.tap() }
         XCTAssertTrue(app.buttons["Connected"].waitForExistence(timeout: 20), "Last.fm is connected"); shot("36-lastfm")
         for _ in 0..<4 { app.swipeDown(velocity: .fast) }
-        tap(button("Close"), "close"); sleep(1); tab("Eras"); tap(any("era"), "era"); tap(any("play-all"), "play-all"); sleep(4)
-        if !any("mini").waitForExistence(timeout: 5) { shot("36-no-player"); print("TEST play needed a second tap"); tap(any("play-all"), "play-all"); sleep(4) }
+        tap(button("Close"), "close"); sleep(1); tab("Eras"); tap(any("era"), "era"); tap(any("play-all"), "play-all")
+        // meanwhile the song that another device edited is made on a hidden page: every tap still has to count
+        let clock = DateFormatter(); clock.dateFormat = "HH:mm:ss"
+        func plays(_ title: String) -> Bool { app.buttons.matching(NSPredicate(format: "identifier == 'mini' AND label CONTAINS %@", title)).firstMatch.waitForExistence(timeout: 5) }
+        if !any("mini").waitForExistence(timeout: 5) { XCTFail("TEST lost tap: Play \(clock.string(from: .now))"); shot("36-no-player"); tap(any("play-all"), "play-all") }
+        for turn in 0..<14 {
+            let title = ["jelousy", "Miami", "Grind", "ROCKETS"][turn % 4]
+            tap(shown(app.buttons.matching(NSPredicate(format: "identifier == 'song' AND label CONTAINS %@", title))), title)
+            if !plays(title) { XCTFail("TEST lost tap: \(title) \(turn) \(clock.string(from: .now))"); shot("36-lost-\(turn)") }
+        }
+        shot("36-taps")
         tap(any("mini"), "mini"); sleep(1)
         tap(button("More options"), "more"); tap(button("Scrobble to Last.fm"), "scrobble"); sleep(4); shot("37-scrobbled")
 
