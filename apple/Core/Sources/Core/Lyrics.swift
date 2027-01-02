@@ -224,6 +224,40 @@ private func keepToLines(_ best: inout [Heard?], _ hits: [Heard?], _ lineOf: [In
     return true
 }
 
+/** How long a word takes in this song, with the breaths between lines. In hundredths of a second. */
+private func paceOf(_ hits: [Heard?]) -> Double {
+    var time = 0, words = 0, last: (i: Int, from: Int)?
+    for (i, hit) in hits.enumerated() {
+        guard let hit else { continue }
+        if let last, hit.from - last.from <= 300 + 60 * (i - last.i) { time += hit.from - last.from; words += i - last.i }
+        last = (i, hit.from)
+    }
+    return words < 20 ? 30 : min(max(Double(time) / Double(words), 15), 60)
+}
+
+/** The listener can miss a whole verse that is sung. Words it did not hear count as missed, not as left out of the song, when there is time to sing them and hardly anything else was heard in that time. */
+private func missedThere(_ size: Int, _ from: Int, _ to: Int, _ ears: [[Heard]], _ pace: Double) -> Bool {
+    Double(size) * pace * 0.8 <= Double(to - from) && ears.allSatisfy { heard in Double(heard.filter { $0.from >= from && $0.to <= to }.count) < Double(size) * 0.4 }
+}
+
+/** A word or two heard by chance can leave the lines beside them no time at all: then those are not heard either. */
+private func dropChance(_ best: inout [Heard?]) {
+    func after(_ n: Int) -> Int { n < best.count ? best[n...].firstIndex { $0 != nil } ?? best.count : best.count }
+    func room(_ a: Int, _ b: Int) -> Double { Double(best[b]!.from - (a < 0 ? 0 : best[a]!.to)) / Double(b - a - 1) }
+    var i = 0
+    while i < best.count {
+        if best[i] != nil { i += 1; continue }
+        var from = i - 1, to = after(i), chance: [Int] = []
+        let size = to - i, next = to
+        while size >= 4, from >= 0, to < best.count, chance.count < 8, room(from, to) < 8 {
+            let a = best[..<from].lastIndex { $0 != nil } ?? -1, b = after(to + 1)
+            if b == best.count || room(a, to) >= room(from, b) { chance.append(from); from = a } else { chance.append(to); to = b }
+        }
+        if !chance.isEmpty, room(from, to) >= 8 { for one in chance { best[one] = nil } }
+        i = max(next, to) + 1
+    }
+}
+
 /** When each word of each line is sung (hundredths of a second, last one is the line's end), or nil when the lyrics are not what is sung. */
 func lyricTimesByEar(_ lines: [String], _ ears: [[Heard]], timed: [Heard] = []) -> [[Int]]? {
     let split = lines.map { $0.isEmpty ? [] : $0.components(separatedBy: " ") }
@@ -245,18 +279,28 @@ func lyricTimesByEar(_ lines: [String], _ ears: [[Heard]], timed: [Heard] = []) 
             if let hit = best[i] { done = hit.from }
         }
     }
-    var first = 0, linesHit = 0, silent: [Bool] = []
+    // verses the listener missed say nothing about whether these are the words of this song
+    let wholePace = paceOf(best)
+    var missed = [Bool](repeating: false, count: words.count), n = 0
+    while n < words.count {
+        let to = best[n...].firstIndex { $0 != nil } ?? words.count
+        if to - n >= 12, missedThere(to - n, n > 0 ? best[n - 1]!.to : 0, to < words.count ? best[to]!.from : .max, ears, wholePace) { for k in n..<to { missed[k] = true } }
+        n = to + 1
+    }
+    var first = 0, linesHit = 0, linesMissed = 0, silent: [Bool] = []
     for line in split {
         let hits = line.indices.filter { best[first + $0] != nil }.count
-        if !line.isEmpty, Double(hits) / Double(line.count) >= 0.34 { linesHit += 1 }
+        if !line.isEmpty, Double(hits) / Double(line.count) >= 0.34 { linesHit += 1 } else if !line.isEmpty, missed[first..<first + line.count].allSatisfy({ $0 }) { linesMissed += 1 }
         silent.append(!line.isEmpty && Double(hits) / Double(line.count) < 0.25)
         first += line.count
     }
-    if Double(best.filter { $0 != nil }.count) / Double(max(words.count, 1)) < 0.4 || Double(linesHit) / Double(split.filter { !$0.isEmpty }.count) < 0.55 { return nil }
+    let found = best.filter { $0 != nil }.count, asked = max(missed.filter { !$0 }.count, 1), sungLines = split.filter { !$0.isEmpty }.count - linesMissed
+    if found < 12 && linesMissed > 0 || Double(found) / Double(asked) < 0.4 || Double(linesHit) / Double(sungLines) < 0.55 { return nil }
     // several words at one moment: the listener knew the words there, but not when they were sung
     let heaped = best.indices.map { i in i > 0 && i + 1 < best.count && best[i] != nil && best[i - 1] != nil && best[i + 1] != nil && best[i + 1]!.from - best[i - 1]!.from < 12 }
     for i in best.indices where heaped[i] || i > 0 && heaped[i - 1] || i + 1 < heaped.count && heaped[i + 1] { best[i] = nil }
     if !timed.isEmpty { fillFromTimed(&best, words, lineOf, silent, timed, sure) }
+    dropChance(&best)
     // words nobody heard go at the pace of this song at most
     let paces = best.indices.dropLast().compactMap { i in lineOf[i] == lineOf[i + 1] ? best[i].flatMap { a in best[i + 1].map { $0.from - a.from } } : nil }.sorted()
     let pace = paces.count < 20 ? 30.0 : Double(min(max(paces[paces.count / 2], 15), 30))
@@ -266,7 +310,9 @@ func lyricTimesByEar(_ lines: [String], _ ears: [[Heard]], timed: [Heard] = []) 
             var to = i
             while to < words.count, starts[to] == nil { to += 1 }
             let from = i > 0 ? Double(min(ends[i - 1]!, (to < words.count ? starts[to] : nil) ?? .max)) : max(Double((to < words.count ? starts[to] : nil) ?? 0) - Double(to - i) * pace, 0)
-            let each = to < words.count ? min(max(Double(starts[to]!) - from, 0) / Double(to - i), pace) : pace
+            // a missed verse has its breaths too
+            let usual = missed[i] && missed[to - 1] ? max(wholePace, pace) : pace
+            let each = to < words.count ? min(max(Double(starts[to]!) - from, 0) / Double(to - i), usual) : usual
             // words that open the next heard word's line wait for it, or that line would start in the pause before it
             let pause = to < words.count ? max(Double(starts[to]!) - from - Double(to - i) * each, 0) : 0
             for k in i..<to {
@@ -377,7 +423,7 @@ public func timeLyrics(_ lyrics: JSON, seconds: Double, times: JSON?) -> TimedLy
 
 public struct FittingLyrics { public let index: Int, text: String, score: Double }
 
-/** Lyrics as this file sings them: a verse of another version (nobody sings it here, nor anything else in its place) is left out. Nil when they are not this song's words. */
+/** Lyrics as this file sings them: a verse of another version (nobody sings it here, and there is no time for it either) is left out. Nil when they are not this song's words. */
 private func fitLyrics(_ text: String, _ heard: [Heard], _ seconds: Double) -> (text: String, score: Double)? {
     var blocks: [(lines: [String], words: [String])] = [], fresh = true
     for line in text.lines.map(\.trimmed) {
@@ -387,7 +433,9 @@ private func fitLyrics(_ text: String, _ heard: [Heard], _ seconds: Double) -> (
         blocks[blocks.count - 1].words += lyricTextRows(line).flatMap { $0.main.isEmpty ? [] : $0.texts }
     }
     let hits = findWords(blocks.flatMap(\.words), heard)
+    let pace = paceOf(hits), songEnd = max(Int(seconds * 100), heard.last?.to ?? 0)
     var first = 0, found = 0, count = 0, kept: [String] = [], sung: [Int] = [], unsung: [Bool] = []
+    var rooms = [Int](repeating: 0, count: blocks.count), missed = [Bool](repeating: false, count: blocks.count)
     for block in blocks {
         let from = first
         first += block.words.count
@@ -395,6 +443,7 @@ private func fitLyrics(_ text: String, _ heard: [Heard], _ seconds: Double) -> (
         sung.append(here); unsung.append(false)
         if block.words.count >= 6, Double(here) / Double(block.words.count) < 0.2 {
             let before = hits[..<from].last { $0 != nil }??.to ?? 0, after = hits[first...].first { $0 != nil }??.from ?? .max
+            rooms[unsung.count - 1] = min(after, songEnd) - before
             unsung[unsung.count - 1] = Double(heard.filter { $0.from >= before && $0.to <= after }.count) < Double(block.words.count) * 0.4
         }
     }
@@ -402,11 +451,17 @@ private func fitLyrics(_ text: String, _ heard: [Heard], _ seconds: Double) -> (
     var i = 0
     while i < blocks.count {
         let end = unsung[i...].firstIndex(of: false) ?? blocks.count
-        if blocks[i..<end].reduce(0, { $0 + $1.words.count }) < 30 { for n in i..<end { unsung[n] = false } }
+        func size(_ run: Range<Int>) -> Int { blocks[run].reduce(0) { $0 + $1.words.count } }
+        if size(i..<end) < 30 { for n in i..<end { unsung[n] = false } } else {
+            // before the first and after the last heard words, as much as there is time for
+            var fits = i..<end
+            while !fits.isEmpty, Double(size(fits)) * pace * 0.8 > Double(rooms[i]) { fits = i == 0 ? fits.lowerBound + 1..<end : end == blocks.count ? i..<fits.upperBound - 1 : i..<i }
+            for n in fits { unsung[n] = false; missed[n] = true }
+        }
         i = end + 1
     }
     for (n, block) in blocks.enumerated() where !unsung[n] {
-        found += sung[n]; count += block.words.count
+        found += sung[n]; count += missed[n] ? 0 : block.words.count
         kept.append(block.lines.joined(separator: "\n"))
     }
     let covered = Double(found) / Double(max(heard.count, 1))
@@ -421,15 +476,16 @@ private func fitPart(_ lines: [String], _ heard: [Heard], _ seconds: Double) -> 
     for (i, line) in lines.enumerated() { for row in lyricTextRows(line) where !row.main.isEmpty { for word in row.texts { words.append(word); lineOf.append(i) } } }
     let hits = findWords(words, heard, part: true), found = hits.filter { $0 != nil }.count
     guard found >= 12, let a = hits.firstIndex(where: { $0 != nil }), let b = hits.lastIndex(where: { $0 != nil }) else { return nil }
-    // words that had the time to be sung before or after it may just not have been heard: they stay
-    let end = max(seconds * 100, Double(heard[heard.count - 1].to))
-    let from = a * 20 <= hits[a]!.from ? 0 : lineOf[a]
-    let to = Double((words.count - 1 - b) * 20) <= end - Double(hits[b]!.to) ? lines.count - 1 : lineOf[b]
+    var from = lineOf[a], to = lineOf[b]
     let covered = Double(found) / Double(heard.count), sung = Double(found) / Double(lineOf.filter { $0 >= from && $0 <= to }.count)
+    // lines that had the time to be sung before or after it may just not have been heard: they stay
+    let pace = paceOf(hits) * 0.8, end = max(seconds * 100, Double(heard[heard.count - 1].to))
+    while from > 0, Double(a - lineOf.firstIndex { $0 >= from - 1 }!) * pace <= Double(hits[a]!.from) { from -= 1 }
+    while to < lines.count - 1, Double(lineOf.lastIndex { $0 <= to + 1 }! - b) * pace <= end - Double(hits[b]!.to) { to += 1 }
     return covered < 0.45 || sung < 0.45 ? nil : (lines[from...to].joined(separator: "\n"), sung * covered)
 }
 
-private func earsIn(_ times: JSON?) -> [[Heard]]? {
+func earsIn(_ times: JSON?) -> [[Heard]]? {
     (times?["ears"] as? [[[Any]]])?.map { $0.compactMap { word -> Heard? in
         guard word.count > 2, let from = (word[1] as? NSNumber)?.doubleValue, let to = (word[2] as? NSNumber)?.doubleValue else { return nil }
         return Heard(word: word[0] as? String ?? "", from: Int(from), to: Int(to))

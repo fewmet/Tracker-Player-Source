@@ -11708,6 +11708,26 @@ function lyricsFindWords(words, heard, part = false) {
   });
 }
 
+// how long a word takes in this song, with the breaths between lines. In hundredths of a second
+function lyricsPace(hits) {
+  let time = 0;
+  let words = 0;
+  let last = -1;
+  hits.forEach((hit, i) => {
+    if (!hit) return;
+    const took = last < 0 ? Infinity : hit[1] - hits[last][1];
+    if (took <= 300 + 60 * (i - last)) { time += took; words += i - last; }
+    last = i;
+  });
+  return words < 20 ? 30 : Math.min(Math.max(time / words, 15), 60);
+}
+
+// The listener can miss a whole verse that is sung. Words it did not hear count as missed, not as left
+// out of the song, when there is time to sing them and hardly anything else was heard in that time
+function lyricsMissed(size, from, to, ears, pace) {
+  return size * pace * 0.8 <= to - from && ears.every(heard => heard.filter(word => word[1] >= from && word[2] <= to).length < size * 0.4);
+}
+
 // the timed lyrics of the cut nearest in length, as words with a moment each, like the heard ones.
 // Only lines have a known moment, so each word says how sure its own is: 2 opens a line, 1 is early
 // in a line sung at a normal pace, 0 is later in one, and -1 can be anywhere
@@ -11821,22 +11841,57 @@ function lyricsTimesByEar(lines, ears, timed = []) {
     });
   }
 
+  // verses the listener missed say nothing about whether these are the words of this song
+  const pace = lyricsPace(best);
+  const missed = [];
+  for (let i = 0; i < words.length; i++) {
+    if (best[i]) continue;
+    let to = i;
+    while (to < words.length && !best[to]) to += 1;
+    if (to - i >= 12 && lyricsMissed(to - i, i ? best[i - 1][2] : 0, to < words.length ? best[to][1] : Infinity, ears, pace)) for (let k = i; k < to; k++) missed[k] = true;
+    i = to;
+  }
+
   let first = 0;
   let linesHit = 0;
+  let linesMissed = 0;
   const silent = [];
   split.forEach(line => {
     const hits = line.filter((_, j) => best[first + j]).length;
     if (line.length && hits / line.length >= 0.34) linesHit += 1;
+    else if (line.length && line.every((_, j) => missed[first + j])) linesMissed += 1;
     silent.push(hits / line.length < 0.25);
     first += line.length;
   });
-  const heard = best.filter(Boolean).length / Math.max(words.length, 1);
-  if (heard < 0.4 || linesHit / split.filter(line => line.length).length < 0.55) return null;
+  const found = best.filter(Boolean).length;
+  if (found < 12 && linesMissed || found / Math.max(words.length - missed.filter(Boolean).length, 1) < 0.4
+    || linesHit / (split.filter(line => line.length).length - linesMissed) < 0.55) return null;
 
   // several words at one moment: the listener knew the words there, but not when they were sung
   const heaped = best.map((hit, i) => Boolean(best[i - 1] && hit && best[i + 1] && best[i + 1][1] - best[i - 1][1] < 12));
   best.forEach((_, i) => { if (heaped[i - 1] || heaped[i] || heaped[i + 1]) best[i] = undefined; });
   if (timed.length) lyricsFillFromTimed(best, words, lineOf, silent, timed, sure);
+
+  // a word or two heard by chance can leave the lines beside them no time at all: then those are not heard either
+  for (let i = 0; i < words.length; i++) {
+    if (best[i]) continue;
+    let from = i - 1;
+    let to = i;
+    while (to < words.length && !best[to]) to += 1;
+    const next = to;
+    const room = (a, b) => (best[b][1] - (a < 0 ? 0 : best[a][2])) / (b - a - 1);
+    const chance = [];
+    while (to - i >= 4 && from >= 0 && to < words.length && chance.length < 8 && room(from, to) < 8) {
+      let a = from - 1;
+      let b = to + 1;
+      while (a >= 0 && !best[a]) a -= 1;
+      while (b < words.length && !best[b]) b += 1;
+      if (b === words.length || room(a, to) >= room(from, b)) { chance.push(from); from = a; }
+      else { chance.push(to); to = b; }
+    }
+    if (chance.length && room(from, to) >= 8) chance.forEach(one => { best[one] = undefined; });
+    i = Math.max(next, to);
+  }
 
   // words nobody heard go between the ones around them, at the pace of this song at most
   const paces = best.flatMap((hit, i) => hit && best[i + 1] && lineOf[i] === lineOf[i + 1] ? [best[i + 1][1] - hit[1]] : []).sort((a, b) => a - b);
@@ -11848,13 +11903,15 @@ function lyricsTimesByEar(lines, ears, timed = []) {
     let to = i;
     while (to < words.length && starts[to] === undefined) to += 1;
     const from = i ? Math.min(ends[i - 1], starts[to] ?? Infinity) : Math.max((starts[to] ?? 0) - (to - i) * PACE, 0);
-    const pace = to < words.length ? Math.min(Math.max(starts[to] - from, 0) / (to - i), PACE) : PACE;
+    // a missed verse has its breaths too
+    const usual = missed[i] && missed[to - 1] ? Math.max(pace, PACE) : PACE;
+    const each = to < words.length ? Math.min(Math.max(starts[to] - from, 0) / (to - i), usual) : usual;
     // words that open the next heard word's line wait for it, or that line would start in the pause before it
-    const pause = to < words.length ? Math.max(starts[to] - from - (to - i) * pace, 0) : 0;
+    const pause = to < words.length ? Math.max(starts[to] - from - (to - i) * each, 0) : 0;
     for (let k = i; k < to; k++) {
       const at = from + (lineOf[k] === lineOf[to] ? pause : 0);
-      starts[k] = Math.round(at + (k - i) * pace);
-      ends[k] = Math.round(at + (k - i + 1) * pace);
+      starts[k] = Math.round(at + (k - i) * each);
+      ends[k] = Math.round(at + (k - i + 1) * each);
     }
     i = to - 1;
   }
@@ -11867,8 +11924,8 @@ function lyricsTimesByEar(lines, ears, timed = []) {
   });
 }
 
-// Lyrics as this file sings them. A verse of another version (nobody sings it here, and nothing
-// else is sung in its place either) is left out. Null when they are not this song's words
+// Lyrics as this file sings them. A verse of another version (nobody sings it here, and there is
+// no time for it either) is left out. Null when they are not this song's words
 function fitLyrics(text, heard, seconds) {
   const blocks = [];
   let open = null;
@@ -11882,6 +11939,8 @@ function fitLyrics(text, heard, seconds) {
   }
 
   const hits = lyricsFindWords(blocks.flatMap(block => block.words), heard);
+  const pace = lyricsPace(hits);
+  const end = Math.max(seconds * 100 || 0, heard[heard.length - 1]?.[2] || 0);
   let first = 0;
   for (const block of blocks) {
     const from = first;
@@ -11891,20 +11950,32 @@ function fitLyrics(text, heard, seconds) {
 
     const before = hits.slice(0, from).findLast(Boolean)?.[2] ?? 0;
     const after = hits.slice(first).find(Boolean)?.[1] ?? Infinity;
+    block.room = Math.min(after, end) - before;
     block.unsung = heard.filter(word => word[1] >= before && word[2] <= after).length < block.words.length * 0.4;
   }
 
   // a line or two is more likely to have been misheard than to be missing
   for (let i = 0; i < blocks.length; i++) {
-    let end = i;
-    while (blocks[end]?.unsung) end++;
-    const run = blocks.slice(i, end);
-    if (run.reduce((sum, block) => sum + block.words.length, 0) < 30) run.forEach(block => { block.unsung = false; });
-    i = end;
+    let to = i;
+    while (blocks[to]?.unsung) to++;
+    const run = blocks.slice(i, to);
+    const size = list => list.reduce((sum, block) => sum + block.words.length, 0);
+    if (size(run) < 30) run.forEach(block => { block.unsung = false; });
+    else {
+      // before the first and after the last heard words, as much as there is time for
+      const fits = [...run];
+      while (fits.length && size(fits) * pace * 0.8 > run[0].room) {
+        if (!i) fits.shift();
+        else if (to === blocks.length) fits.pop();
+        else fits.length = 0;
+      }
+      fits.forEach(block => { block.unsung = false; block.missed = true; });
+    }
+    i = to;
   }
   const kept = blocks.filter(block => !block.unsung);
 
-  const count = key => kept.reduce((sum, block) => sum + (key === "hits" ? block.hits : block.words.length), 0);
+  const count = key => kept.reduce((sum, block) => sum + (key === "hits" ? block.hits : block.missed ? 0 : block.words.length), 0);
   const found = count("hits");
   const covered = found / Math.max(heard.length, 1);
   const whole = kept.length < blocks.length && covered < 0.45 ? null
@@ -11923,13 +11994,16 @@ function fitPart(lines, heard, seconds) {
   const first = hits.findIndex(Boolean);
   const last = hits.findLastIndex(Boolean);
   if (first < 0) return null;
-  // words that had the time to be sung before or after it may just not have been heard: they stay
+  // lines that had the time to be sung before or after it may just not have been heard: they stay
+  const pace = lyricsPace(hits) * 0.8;
   const end = Math.max(seconds * 100 || 0, heard[heard.length - 1][2]);
-  const from = first * 20 <= hits[first][1] ? 0 : lineOf[first];
-  const to = (words.length - 1 - last) * 20 <= end - hits[last][2] ? lines.length - 1 : lineOf[last];
+  let from = lineOf[first];
+  let to = lineOf[last];
   const found = hits.filter(Boolean).length;
   const covered = found / heard.length;
   const sung = found / Math.max(lineOf.filter(line => line >= from && line <= to).length, 1);
+  while (from > 0 && (first - lineOf.findIndex(line => line >= from - 1)) * pace <= hits[first][1]) from -= 1;
+  while (to < lines.length - 1 && (lineOf.findLastIndex(line => line <= to + 1) - last) * pace <= end - hits[last][2]) to += 1;
   return found < 12 || covered < 0.45 || sung < 0.45 ? null : { text: lines.slice(from, to + 1).join("\n"), score: sung * covered };
 }
 

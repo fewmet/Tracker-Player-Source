@@ -227,6 +227,45 @@ private fun keepToLines(best: MutableList<Heard?>, hits: List<Heard?>, lineOf: L
     return true
 }
 
+/** How long a word takes in this song, with the breaths between lines. In hundredths of a second. */
+private fun paceOf(hits: List<Heard?>): Double {
+    var time = 0
+    var words = 0
+    var last = -1
+    hits.forEachIndexed { i, hit ->
+        if (hit == null) return@forEachIndexed
+        if (last >= 0 && hit.from - hits[last]!!.from <= 300 + 60 * (i - last)) { time += hit.from - hits[last]!!.from; words += i - last }
+        last = i
+    }
+    return if (words < 20) 30.0 else (time.toDouble() / words).coerceIn(15.0, 60.0)
+}
+
+/** The listener can miss a whole verse that is sung. Words it did not hear count as missed, not as left out of the song, when there is time to sing them and hardly anything else was heard in that time. */
+private fun missedThere(size: Int, from: Int, to: Int, ears: List<List<Heard>>, pace: Double) =
+    size * pace * 0.8 <= to - from && ears.all { heard -> heard.count { it.from >= from && it.to <= to } < size * 0.4 }
+
+/** A word or two heard by chance can leave the lines beside them no time at all: then those are not heard either. */
+private fun dropChance(best: MutableList<Heard?>) {
+    fun after(n: Int) = (n until best.size).firstOrNull { best[it] != null } ?: best.size
+    fun room(a: Int, b: Int) = (best[b]!!.from - if (a < 0) 0 else best[a]!!.to).toDouble() / (b - a - 1)
+    var i = 0
+    while (i < best.size) {
+        if (best[i] != null) { i += 1; continue }
+        var from = i - 1
+        var to = after(i)
+        val size = to - i
+        val next = to
+        val chance = mutableListOf<Int>()
+        while (size >= 4 && from >= 0 && to < best.size && chance.size < 8 && room(from, to) < 8) {
+            val a = (from - 1 downTo 0).firstOrNull { best[it] != null } ?: -1
+            val b = after(to + 1)
+            if (b == best.size || room(a, to) >= room(from, b)) { chance += from; from = a } else { chance += to; to = b }
+        }
+        if (chance.isNotEmpty() && room(from, to) >= 8) chance.forEach { best[it] = null }
+        i = max(next, to) + 1
+    }
+}
+
 /** When each word of each line is sung (hundredths of a second, last one is the line's end), or null when the lyrics are not what is sung. */
 fun lyricTimesByEar(lines: List<String>, ears: List<List<Heard>>, timed: List<Heard> = emptyList()): List<List<Int>>? {
     val split = lines.map { if (it.isEmpty()) emptyList() else it.split(" ") }
@@ -246,20 +285,33 @@ fun lyricTimesByEar(lines: List<String>, ears: List<List<Heard>>, timed: List<He
             best[i]?.let { done = it.from }
         }
     }
+    // verses the listener missed say nothing about whether these are the words of this song
+    val wholePace = paceOf(best)
+    val missed = BooleanArray(words.size)
+    var n = 0
+    while (n < words.size) {
+        val to = (n until words.size).firstOrNull { best[it] != null } ?: words.size
+        if (to - n >= 12 && missedThere(to - n, if (n > 0) best[n - 1]!!.to else 0, best.getOrNull(to)?.from ?: Int.MAX_VALUE, ears, wholePace)) missed.fill(true, n, to)
+        n = to + 1
+    }
     var first = 0
     var linesHit = 0
+    var linesMissed = 0
     val silent = mutableListOf<Boolean>()
     split.forEach { line ->
         val hits = line.indices.count { best[first + it] != null }
         if (line.isNotEmpty() && hits.toDouble() / line.size >= 0.34) linesHit += 1
+        else if (line.isNotEmpty() && line.indices.all { missed[first + it] }) linesMissed += 1
         silent += line.isNotEmpty() && hits.toDouble() / line.size < 0.25
         first += line.size
     }
-    if (best.count { it != null }.toDouble() / max(words.size, 1) < 0.4 || linesHit.toDouble() / split.count { it.isNotEmpty() } < 0.55) return null
+    val found = best.count { it != null }
+    if (found < 12 && linesMissed > 0 || found.toDouble() / max(missed.count { !it }, 1) < 0.4 || linesHit.toDouble() / (split.count { it.isNotEmpty() } - linesMissed) < 0.55) return null
     // several words at one moment: the listener knew the words there, but not when they were sung
     val heaped = best.mapIndexed { i, hit -> val before = best.getOrNull(i - 1); val after = best.getOrNull(i + 1); hit != null && before != null && after != null && after.from - before.from < 12 }
     for (i in best.indices) if (heaped[i] || heaped.getOrElse(i - 1) { false } || heaped.getOrElse(i + 1) { false }) best[i] = null
     if (timed.isNotEmpty()) fillFromTimed(best, words, lineOf, silent, timed, sure)
+    dropChance(best)
     // words nobody heard go at the pace of this song at most
     val paces = best.indices.mapNotNull { i -> val a = best[i]; val b = best.getOrNull(i + 1); if (a != null && b != null && lineOf[i] == lineOf[i + 1]) b.from - a.from else null }.sorted()
     val pace = if (paces.size < 20) 30.0 else paces[paces.size / 2].coerceIn(15, 30).toDouble()
@@ -271,7 +323,9 @@ fun lyricTimesByEar(lines: List<String>, ears: List<List<Heard>>, timed: List<He
             var to = i
             while (to < words.size && starts[to] == null) to += 1
             val from = if (i > 0) min(ends[i - 1]!!, starts.getOrNull(to) ?: Int.MAX_VALUE).toDouble() else max((starts.getOrNull(to) ?: 0) - (to - i) * pace, 0.0)
-            val each = if (to < words.size) min(max(starts[to]!! - from, 0.0) / (to - i), pace) else pace
+            // a missed verse has its breaths too
+            val usual = if (missed[i] && missed[to - 1]) max(wholePace, pace) else pace
+            val each = if (to < words.size) min(max(starts[to]!! - from, 0.0) / (to - i), usual) else usual
             // words that open the next heard word's line wait for it, or that line would start in the pause before it
             val pause = if (to < words.size) max(starts[to]!! - from - (to - i) * each, 0.0) else 0.0
             for (k in i until to) {
@@ -396,9 +450,9 @@ fun timeLyrics(text: String, synced: List<LrcVersion>, seconds: Double, ears: Li
 
 class FittingLyrics(val index: Int, val text: String, val score: Double)
 
-private class Block { val lines = mutableListOf<String>(); val words = mutableListOf<String>(); var hits = 0; var unsung = false }
+private class Block { val lines = mutableListOf<String>(); val words = mutableListOf<String>(); var hits = 0; var room = 0; var unsung = false; var missed = false }
 
-/** Lyrics as this file sings them: a verse of another version (nobody sings it here, nor anything else in its place) is left out. Null when they are not this song's words. */
+/** Lyrics as this file sings them: a verse of another version (nobody sings it here, and there is no time for it either) is left out. Null when they are not this song's words. */
 private fun fitLyrics(text: String, heard: List<Heard>, seconds: Double): Pair<String, Double>? {
     val blocks = mutableListOf<Block>()
     var fresh = true
@@ -409,6 +463,8 @@ private fun fitLyrics(text: String, heard: List<Heard>, seconds: Double): Pair<S
         lyricTextRows(line).forEach { if (it.main.isNotEmpty()) blocks.last().words += it.main.split(" ") }
     }
     val hits = findWords(blocks.flatMap { it.words }, heard)
+    val pace = paceOf(hits)
+    val end = max((seconds * 100).toInt(), heard.lastOrNull()?.to ?: 0)
     var first = 0
     for (block in blocks) {
         val from = first
@@ -417,6 +473,7 @@ private fun fitLyrics(text: String, heard: List<Heard>, seconds: Double): Pair<S
         if (block.words.size >= 6 && block.hits.toDouble() / block.words.size < 0.2) {
             val before = hits.subList(0, from).lastOrNull { it != null }?.to ?: 0
             val after = hits.subList(first, hits.size).firstOrNull { it != null }?.from ?: Int.MAX_VALUE
+            block.room = min(after, end) - before
             block.unsung = heard.count { it.from >= before && it.to <= after } < block.words.size * 0.4
         }
     }
@@ -425,11 +482,18 @@ private fun fitLyrics(text: String, heard: List<Heard>, seconds: Double): Pair<S
     while (i < blocks.size) {
         val run = blocks.drop(i).takeWhile { it.unsung }
         if (run.sumOf { it.words.size } < 30) run.forEach { it.unsung = false }
+        else {
+            // before the first and after the last heard words, as much as there is time for
+            var fits = run
+            while (fits.isNotEmpty() && fits.sumOf { it.words.size } * pace * 0.8 > run[0].room)
+                fits = if (i == 0) fits.drop(1) else if (i + run.size == blocks.size) fits.dropLast(1) else emptyList()
+            fits.forEach { it.unsung = false; it.missed = true }
+        }
         i += run.size + 1
     }
     val kept = blocks.filterNot { it.unsung }
     val found = kept.sumOf { it.hits }
-    val count = kept.sumOf { it.words.size }
+    val count = kept.sumOf { if (it.missed) 0 else it.words.size }
     val covered = found.toDouble() / max(heard.size, 1)
     val whole = if (kept.size < blocks.size && covered < 0.45) null else kept.joinToString("\n") { it.lines.joinToString("\n") } to found.toDouble() / max(count, 1) * covered
     val part = if (heard.size < first * 0.6) fitPart(blocks.flatMap { it.lines }, heard, seconds) else null
@@ -446,12 +510,15 @@ private fun fitPart(lines: List<String>, heard: List<Heard>, seconds: Double): P
     if (found < 12) return null
     val first = hits.indexOfFirst { it != null }
     val last = hits.indexOfLast { it != null }
-    // words that had the time to be sung before or after it may just not have been heard: they stay
-    val end = max(seconds * 100, heard.last().to.toDouble())
-    val from = if (first * 20 <= hits[first]!!.from) 0 else lineOf[first]
-    val to = if ((words.size - 1 - last) * 20 <= end - hits[last]!!.to) lines.lastIndex else lineOf[last]
+    var from = lineOf[first]
+    var to = lineOf[last]
     val covered = found.toDouble() / heard.size
     val sung = found.toDouble() / lineOf.count { it in from..to }
+    // lines that had the time to be sung before or after it may just not have been heard: they stay
+    val pace = paceOf(hits) * 0.8
+    val end = max(seconds * 100, heard.last().to.toDouble())
+    while (from > 0 && (first - lineOf.indexOfFirst { it >= from - 1 }) * pace <= hits[first]!!.from) from -= 1
+    while (to < lines.lastIndex && (lineOf.indexOfLast { it <= to + 1 } - last) * pace <= end - hits[last]!!.to) to += 1
     return if (covered < 0.45 || sung < 0.45) null else lines.subList(from, to + 1).joinToString("\n") to sung * covered
 }
 

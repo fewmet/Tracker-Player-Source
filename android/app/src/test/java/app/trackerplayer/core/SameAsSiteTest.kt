@@ -65,7 +65,7 @@ class SameAsSiteTest {
         }
     }
 
-    /** fixtures/versions.js: IDGAF alone, with Ken Carson and with Drake, a snippet of it, and both HO TELs. */
+    /** fixtures/versions.js: IDGAF alone, with Ken Carson and with Drake, a snippet of it, both HO TELs, and songs with a verse the listener missed. */
     @Test fun everyVersionGetsItsOwnWords() {
         val saved = Json.parseToJsonElement(File("../../fixtures/versions.json").readText()).jsonObject
         val lyrics = saved.getValue("lyrics").jsonObject.mapValues { it.value.jsonPrimitive.content }
@@ -74,12 +74,13 @@ class SameAsSiteTest {
             val answer = element.jsonObject
             val times = JsonObject(mapOf("ears" to saved.getValue("ears").jsonObject.getValue(name)))
             val ears = LyricFiles.ears(times)!!
-            val best = chooseLyrics(lyrics.values.toList(), ears)
+            val best = chooseLyrics(lyrics.values.toList(), ears, saved.getValue("seconds").jsonObject[name]?.jsonPrimitive?.double ?: 0.0)
             assertEquals(name, answer.getValue("best").jsonPrimitive.contentOrNull, best?.let { names[it.index] })
             assertEquals(name, answer.getValue("text").jsonPrimitive.content, best?.text ?: "")
             assertEquals(name, answer.getValue("score").jsonPrimitive.double, best?.score ?: 0.0, 0.0001)
             assertEquals(name, answer.getValue("heard").jsonPrimitive.content, heardLyrics(ears[0]))
             assertTrue(name, timeLyrics(best?.text ?: heardLyrics(ears[0]), emptyList(), 0.0, ears, null, null).fromVoice)
+            assertEquals(name, answer.getValue("times").toString(), lyricTimesByEar(lyricTextRows(best?.text ?: "").map { it.main }, ears).toString().replace(" ", ""))
         }
         val genius = saved.getValue("genius").jsonObject
         assertEquals(genius.getValue("lines").texts(), geniusLyrics(genius.getValue("script").jsonPrimitive.content).lines().filter { it.isNotEmpty() })

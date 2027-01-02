@@ -247,6 +247,44 @@ fn next_heard(best: &[Option<Heard>]) -> Vec<i64> {
     next
 }
 
+/// How long a word takes in this song, with the breaths between lines. In hundredths of a second.
+fn pace_of(hits: &[Option<Heard>]) -> f64 {
+    let (mut time, mut words, mut last) = (0, 0, None::<(usize, i64)>);
+    for (i, hit) in hits.iter().enumerate() {
+        let Some(hit) = hit else { continue };
+        if let Some((n, at)) = last && hit.from - at <= 300 + 60 * (i - n) as i64 { time += hit.from - at; words += i - n; }
+        last = Some((i, hit.from));
+    }
+    if words < 20 { 30.0 } else { (time as f64 / words as f64).clamp(15.0, 60.0) }
+}
+
+/// The listener can miss a whole verse that is sung. Words it did not hear count as missed, not as left out
+/// of the song, when there is time to sing them and hardly anything else was heard in that time.
+fn missed_there(size: usize, from: i64, to: i64, ears: &[Vec<Heard>], pace: f64) -> bool {
+    size as f64 * pace * 0.8 <= to.saturating_sub(from) as f64 && ears.iter().all(|heard| (heard.iter().filter(|h| h.from >= from && h.to <= to).count() as f64) < size as f64 * 0.4)
+}
+
+/// A word or two heard by chance can leave the lines beside them no time at all: then those are not heard either.
+fn drop_chance(best: &mut [Option<Heard>]) {
+    let count = best.len() as i64;
+    let mut i = 0;
+    while i < count {
+        if best[i as usize].is_some() { i += 1; continue; }
+        let after = |best: &[Option<Heard>], n: i64| (n..count).find(|k| best[*k as usize].is_some()).unwrap_or(count);
+        let (mut from, mut to) = (i - 1, after(best, i));
+        let (size, next) = (to - i, to);
+        let room = |best: &[Option<Heard>], a: i64, b: i64| (best[b as usize].as_ref().unwrap().from - if a < 0 { 0 } else { best[a as usize].as_ref().unwrap().to }) as f64 / (b - a - 1) as f64;
+        let mut chance = Vec::new();
+        while size >= 4 && from >= 0 && to < count && chance.len() < 8 && room(best, from, to) < 8.0 {
+            let a = (0..from).rev().find(|k| best[*k as usize].is_some()).unwrap_or(-1);
+            let b = after(best, to + 1);
+            if b == count || room(best, a, to) >= room(best, from, b) { chance.push(from); from = a; } else { chance.push(to); to = b; }
+        }
+        if !chance.is_empty() && room(best, from, to) >= 8.0 { for one in chance { best[one as usize] = None; } }
+        i = next.max(to) + 1;
+    }
+}
+
 /// When each word of each line is sung (hundredths of a second, last one is the line's end), or None when the lyrics are not what is sung.
 fn times_by_ear(lines: &[&str], ears: &[Vec<Heard>], timed: &[Heard]) -> Option<Vec<Vec<i64>>> {
     let split: Vec<Vec<&str>> = lines.iter().map(|l| if l.is_empty() { vec![] } else { l.split(' ').collect() }).collect();
@@ -266,18 +304,28 @@ fn times_by_ear(lines: &[&str], ears: &[Vec<Heard>], timed: &[Heard]) -> Option<
             if let Some(hit) = &best[i] { done = hit.from; }
         }
     }
-    let (mut first, mut lines_hit, mut silent) = (0, 0, Vec::new());
+    // verses the listener missed say nothing about whether these are the words of this song
+    let (whole_pace, mut missed, mut i) = (pace_of(&best), vec![false; words.len()], 0);
+    while i < words.len() {
+        let to = (i..words.len()).find(|n| best[*n].is_some()).unwrap_or(words.len());
+        let (from, until) = (if i > 0 { best[i - 1].as_ref().map_or(0, |h| h.to) } else { 0 }, best.get(to).and_then(Option::as_ref).map_or(i64::MAX, |h| h.from));
+        if to - i >= 12 && missed_there(to - i, from, until, ears, whole_pace) { missed[i..to].fill(true); }
+        i = to + 1;
+    }
+    let (mut first, mut lines_hit, mut lines_missed, mut silent) = (0, 0, 0, Vec::new());
     for line in &split {
         let part = hits(&best[first..first + line.len()]) as f64 / line.len().max(1) as f64;
-        if part >= 0.34 { lines_hit += 1; }
+        if part >= 0.34 { lines_hit += 1; } else if !line.is_empty() && missed[first..first + line.len()].iter().all(|m| *m) { lines_missed += 1; }
         silent.push(!line.is_empty() && part < 0.25);
         first += line.len();
     }
-    if (hits(&best) as f64 / words.len().max(1) as f64) < 0.4 || (lines_hit as f64 / split.iter().filter(|l| !l.is_empty()).count() as f64) < 0.55 { return None; }
+    let (found, asked) = (hits(&best), missed.iter().filter(|m| !**m).count().max(1));
+    if found < 12 && lines_missed > 0 || (found as f64 / asked as f64) < 0.4 || (lines_hit as f64 / (split.iter().filter(|l| !l.is_empty()).count() - lines_missed) as f64) < 0.55 { return None; }
     // several words at one moment: the listener knew the words there, but not when they were sung
     let heaped: Vec<usize> = (1..best.len().saturating_sub(1)).filter(|i| matches!((&best[i - 1], &best[*i], &best[i + 1]), (Some(a), Some(_), Some(b)) if b.from - a.from < 12)).collect();
     for i in heaped { best[i - 1..=i + 1].fill(None); }
     if !timed.is_empty() { fill_from_timed(&mut best, &words, &line_of, silent, timed, &sure); }
+    drop_chance(&mut best);
     // words nobody heard go at the pace of this song at most
     let mut paces: Vec<i64> = (1..best.len()).filter(|i| line_of[*i] == line_of[i - 1]).filter_map(|i| Some(best[i].as_ref()?.from - best[i - 1].as_ref()?.from)).collect();
     paces.sort();
@@ -288,7 +336,9 @@ fn times_by_ear(lines: &[&str], ears: &[Vec<Heard>], timed: &[Heard]) -> Option<
             let to = (i..words.len()).find(|n| starts[*n].is_some()).unwrap_or(words.len());
             let found = starts.get(to).copied().flatten();
             let from = if i > 0 { ends[i - 1].unwrap().min(found.unwrap_or(i64::MAX)) as f64 } else { (found.unwrap_or(0) as f64 - (to - i) as f64 * pace).max(0.0) };
-            let each = found.map_or(pace, |at| ((at as f64 - from).max(0.0) / (to - i) as f64).min(pace));
+            // a missed verse has its breaths too
+            let usual = if missed[i] && missed[to - 1] { whole_pace.max(pace) } else { pace };
+            let each = found.map_or(usual, |at| ((at as f64 - from).max(0.0) / (to - i) as f64).min(usual));
             // words that open the next heard word's line wait for it, or that line would start in the pause before it
             let pause = found.map_or(0.0, |at| (at as f64 - from - (to - i) as f64 * each).max(0.0));
             for k in i..to {
@@ -410,16 +460,19 @@ fn ears_in(times: &Value) -> Option<Vec<Vec<Heard>>> {
     Some(times["ears"].as_array()?.iter().map(|ear| ear.as_array().map_or(Vec::new(), |ear| ear.iter().filter_map(word).collect())).collect())
 }
 
+#[cfg(test)]
+pub fn heard_times(text: &str, times: &Value) -> Option<Vec<Vec<i64>>> { times_by_ear(&text_rows(text).iter().map(|row| row.main.as_str()).collect::<Vec<_>>(), &ears_in(times)?, &[]) }
+
 // which version's words
 
 #[derive(Debug)]
 pub struct Fitting { pub index: usize, pub text: String, pub score: f64 }
 #[derive(Default)]
-struct Block { lines: Vec<String>, words: Vec<String>, hits: usize, unsung: bool }
+struct Block { lines: Vec<String>, words: Vec<String>, hits: usize, room: i64, unsung: bool, missed: bool }
 
 fn words_of(line: &str) -> Vec<String> { text_rows(line).into_iter().filter(|row| !row.main.is_empty()).flat_map(|row| row.texts).collect() }
 
-/// Lyrics as this file sings them: a verse of another version (nobody sings it here, nor anything else in its place) is left out.
+/// Lyrics as this file sings them: a verse of another version (nobody sings it here, and there is no time for it either) is left out.
 /// None when they are not this song's words.
 fn fit_lyrics(text: &str, heard: &[Heard], seconds: f64) -> Option<(String, f64)> {
     let (mut blocks, mut fresh): (Vec<Block>, _) = (Vec::new(), true);
@@ -433,6 +486,7 @@ fn fit_lyrics(text: &str, heard: &[Heard], seconds: f64) -> Option<(String, f64)
     }
     let all: Vec<&str> = blocks.iter().flat_map(|block| &block.words).map(String::as_str).collect();
     let (total, hits) = (all.len(), find_words(&all, heard, false));
+    let (pace, end) = (pace_of(&hits), (seconds * 100.0).max(heard.last().map_or(0, |h| h.to) as f64) as i64);
     let mut first = 0;
     for block in &mut blocks {
         let (from, size) = (first, block.words.len());
@@ -441,14 +495,24 @@ fn fit_lyrics(text: &str, heard: &[Heard], seconds: f64) -> Option<(String, f64)
         if size < 6 || block.hits as f64 / size as f64 >= 0.2 { continue; }
         let before = hits[..from].iter().flatten().next_back().map_or(0, |h| h.to);
         let after = hits[first..].iter().flatten().next().map_or(i64::MAX, |h| h.from);
+        block.room = after.min(end) - before;
         block.unsung = (heard.iter().filter(|h| h.from >= before && h.to <= after).count() as f64) < size as f64 * 0.4;
     }
     // a line or two is more likely to have been misheard than to be missing
+    let size = |list: &[Block]| list.iter().map(|block| block.words.len()).sum::<usize>();
+    let (all, mut at) = (blocks.len(), 0);
     for run in blocks.chunk_by_mut(|a, b| a.unsung && b.unsung) {
-        if run.iter().map(|block| block.words.len()).sum::<usize>() < 30 { run.iter_mut().for_each(|block| block.unsung = false); }
+        let (i, to) = (at, at + run.len());
+        at = to;
+        if !run[0].unsung { continue; }
+        if size(run) < 30 { run.iter_mut().for_each(|block| block.unsung = false); continue; }
+        // before the first and after the last heard words, as much as there is time for
+        let (room, mut low, mut high) = (run[0].room as f64, 0, run.len());
+        while low < high && size(&run[low..high]) as f64 * pace * 0.8 > room { if i == 0 { low += 1; } else if to == all { high -= 1; } else { high = low; } }
+        for block in &mut run[low..high] { (block.unsung, block.missed) = (false, true); }
     }
     let kept: Vec<&Block> = blocks.iter().filter(|block| !block.unsung).collect();
-    let (found, count) = (kept.iter().map(|b| b.hits).sum::<usize>() as f64, kept.iter().map(|b| b.words.len()).sum::<usize>());
+    let (found, count) = (kept.iter().map(|b| b.hits).sum::<usize>() as f64, kept.iter().filter(|b| !b.missed).map(|b| b.words.len()).sum::<usize>());
     let covered = found / heard.len().max(1) as f64;
     let whole = (kept.len() == blocks.len() || covered >= 0.45)
         .then(|| (kept.iter().map(|b| b.lines.join("\n")).collect::<Vec<_>>().join("\n"), found / count.max(1) as f64 * covered));
@@ -467,12 +531,13 @@ fn fit_part(lines: &[&str], heard: &[Heard], seconds: f64) -> Option<(String, f6
     let hits = find_words(&words.iter().map(String::as_str).collect::<Vec<_>>(), heard, true);
     let (a, b) = (hits.iter().position(Option::is_some)?, hits.iter().rposition(Option::is_some)?);
     let found = hits.iter().flatten().count();
-    // words that had the time to be sung before or after it may just not have been heard: they stay
-    let end = (seconds * 100.0).max(heard.last()?.to as f64);
-    let from = if a as i64 * 20 <= hits[a].as_ref()?.from { 0 } else { line_of[a] };
-    let to = if ((words.len() - 1 - b) * 20) as f64 <= end - hits[b].as_ref()?.to as f64 { lines.len() - 1 } else { line_of[b] };
+    let (mut from, mut to) = (line_of[a], line_of[b]);
     let covered = found as f64 / heard.len() as f64;
     let sung = found as f64 / line_of.iter().filter(|line| (from..=to).contains(*line)).count() as f64;
+    // lines that had the time to be sung before or after it may just not have been heard: they stay
+    let (pace, end) = (pace_of(&hits) * 0.8, (seconds * 100.0).max(heard.last()?.to as f64));
+    while from > 0 && (a - line_of.iter().position(|line| *line >= from - 1)?) as f64 * pace <= hits[a].as_ref()?.from as f64 { from -= 1; }
+    while to + 1 < lines.len() && (line_of.iter().rposition(|line| *line <= to + 1)? - b) as f64 * pace <= end - hits[b].as_ref()?.to as f64 { to += 1; }
     (found >= 12 && covered >= 0.45 && sung >= 0.45).then(|| (lines[from..=to].join("\n"), sung * covered))
 }
 

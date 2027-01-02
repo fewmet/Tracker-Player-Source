@@ -122,17 +122,18 @@ final class SameAsSiteTests: XCTestCase {
             }
         }
     }
-    /** fixtures/versions.js: IDGAF alone, with Ken Carson and with Drake, a snippet of it, and both HO TELs. */
+    /** fixtures/versions.js: IDGAF alone, with Ken Carson and with Drake, a snippet of it, both HO TELs, and songs with a verse the listener missed. */
     func testEveryVersionGetsItsOwnWords() throws {
         let saved = parseJSON(try String(contentsOfFile: ProcessInfo.processInfo.environment["VERSIONS"]!, encoding: .utf8)) as! JSON
-        let lyrics = saved["lyrics"] as! [String: String], names = ["geniusKen", "geniusHotel2", "drake", "hotel1", "die", "typez"], ears = saved["ears"] as! JSON
+        let lyrics = saved["lyrics"] as! [String: String], names = ["geniusKen", "geniusHotel2", "drake", "hotel1", "die", "typez", "turnty", "rich", "narcoticz"], ears = saved["ears"] as! JSON
         for (name, answer) in saved["answers"] as! [String: JSON] {
-            let times: JSON = ["ears": ears[name]!], best = chooseLyrics(names.map { lyrics[$0]! }, times)
+            let times: JSON = ["ears": ears[name]!], best = chooseLyrics(names.map { lyrics[$0]! }, times, seconds: ((saved["seconds"] as! JSON)[name] as? NSNumber)?.doubleValue ?? 0)
             XCTAssertEqual(answer.text("best"), best.map { names[$0.index] } ?? "", name)
             XCTAssertEqual(answer.text("text"), best?.text ?? "", name)
             XCTAssertEqual((answer["score"] as! NSNumber).doubleValue, best?.score ?? 0, accuracy: 0.0001, name)
             XCTAssertEqual(answer.text("heard"), heardLyrics(times), name)
             XCTAssertTrue(timeLyrics(["lyrics": best?.text ?? heardLyrics(times)], seconds: 0, times: times).fromVoice, name)
+            XCTAssertEqual(answer["times"] as! [[Int]], lyricTimesByEar(lyricTextRows(best?.text ?? "").map(\.main), earsIn(times)!)!, name)
         }
         let genius = saved["genius"] as! JSON
         XCTAssertEqual(genius["lines"] as! [String], geniusLyrics(genius.text("script")).components(separatedBy: "\n").filter { !$0.isEmpty })

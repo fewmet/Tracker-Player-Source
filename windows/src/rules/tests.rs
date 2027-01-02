@@ -121,20 +121,22 @@ fn words_in_time() {
         }
     }
 }
-/// IDGAF alone, with Ken Carson, with Drake and in part, a half-heard song, both HO TELs, and two songs that play a part again (made by fixtures/versions.js in the phone apps' folder).
+/// IDGAF alone, with Ken Carson, with Drake and in part, a half-heard song, both HO TELs, two songs that play a part again, and three with a verse the listener missed (made by fixtures/versions.js in the phone apps' folder).
 #[test]
 fn every_version_gets_its_own_words() {
     let saved: Value = serde_json::from_str(include_str!("../../fixtures/versions.json")).unwrap();
-    let names = ["geniusKen", "geniusHotel2", "drake", "hotel1", "die", "typez"];
+    let names = ["geniusKen", "geniusHotel2", "drake", "hotel1", "die", "typez", "turnty", "rich", "narcoticz"];
     let texts = names.map(|name| saved["lyrics"][name].as_str().unwrap());
     for (name, answer) in saved["answers"].as_object().unwrap() {
         let times = json!({"ears": saved["ears"][name]});
-        let best = choose_lyrics(&texts, &times, 0.0);
+        let seconds = saved["seconds"][name].as_f64().unwrap_or(0.0);
+        let best = choose_lyrics(&texts, &times, seconds);
         assert_eq!(answer["best"].as_str(), best.as_ref().map(|b| names[b.index]), "{name}");
         assert_eq!(answer["text"], best.as_ref().map_or("", |b| &b.text), "{name}");
         assert!((answer["score"].as_f64().unwrap() - best.as_ref().map_or(0.0, |b| b.score)).abs() < 0.0001, "{name}");
         assert_eq!(answer["heard"], heard_lyrics(&times), "{name}");
         assert!(time_lyrics(&json!({"lyrics": best.map_or_else(|| heard_lyrics(&times), |b| b.text)}), 0.0, &times).from_voice, "{name}");
+        assert_eq!(answer["times"], json!(heard_times(answer["text"].as_str().unwrap(), &times)), "{name}");
     }
     let words = genius_lyrics(saved["genius"]["script"].as_str().unwrap());
     assert_eq!(saved["genius"]["lines"], json!(words.split('\n').filter(|l| !l.is_empty()).collect::<Vec<_>>()));
